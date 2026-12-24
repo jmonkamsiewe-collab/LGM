@@ -11,8 +11,8 @@ import { listFacts } from '@/server/service'
 
 export const metadata: Metadata = { title: 'Assistant' }
 
-const WATCH = 'Abonne-toi à l’événement request.created de Maisonnée. À chaque nouvelle demande, lis-la avec list_requests, traite-la avec les outils de Maisonnée, puis réponds avec answer_request. Je t’autorise à le faire sans me redemander, sauf pour supprimer. Commence par les demandes déjà en attente.'
-const NUDGE = 'Traite mes demandes en attente dans Maisonnée.'
+const WATCH = 'Abonne-toi à l’événement request.created de Maisonnée (MCP Events), pour être prévenu dès que j’écris. Ne crée pas de vérification programmée, par exemple toutes les heures : si tu ne peux pas t’abonner à cet événement, dis-le-moi. À chaque nouvelle demande, lis-la avec list_requests, traite-la avec les outils de Maisonnée, puis réponds avec answer_request. Je t’autorise à le faire sans me redemander, sauf pour supprimer. Commence par les demandes déjà en attente.'
+const NUDGE = 'Traite maintenant mes demandes en attente dans Maisonnée, sans créer de tâche programmée.'
 
 const ASKS = [
   ['Faire le point du matin', 'Fais-moi le point de la journée : ce qui est prévu, ce que je dois faire en priorité, et ce qu’il faut anticiper cette semaine.'],
@@ -68,10 +68,13 @@ export default async function AssistantPage() {
           <p>À faire une seule fois, dans ChatGPT sur ordinateur (chatgpt.com) :</p>
           <ol>
             <li>Dans les réglages, ouvre le connecteur Maisonnée et actualise-le, pour qu’il découvre les demandes.</li>
-            <li>Ouvre une nouvelle discussion avec Maisonnée activée et envoie ce message :</li>
+            <li>Appuie sur ce bouton, vérifie que Maisonnée est activée dans la discussion, puis envoie le message déjà écrit.</li>
           </ol>
+          <p><a className="button primary" href={`https://chatgpt.com/?q=${encodeURIComponent(WATCH)}`} target="_blank" rel="noreferrer">Activer dans ChatGPT</a></p>
+          <p className="muted">Si le message n’apparaît pas, copie-le ici :</p>
           <Copyable text={WATCH} />
-          <p className="muted">Garde cette discussion : c’est elle qui traite tes demandes. Selon ta formule, ChatGPT peut ne pas proposer cette surveillance ou te demander de valider une action. Avec Claude, crée plutôt une tâche planifiée avec la consigne « {NUDGE} »</p>
+          <p className="muted">L’activation a réussi quand le titre de ce bloc devient « … reçoit tes demandes automatiquement ». Supprime alors toute vérification programmée créée avant dans ChatGPT, pour que tes demandes ne soient pas traitées deux fois.</p>
+          <p className="muted">Garde cette discussion : c’est elle qui traite tes demandes. Selon ta formule, ChatGPT peut ne pas proposer cette surveillance ou te demander de valider une action. Avec Claude, crée plutôt une tâche planifiée avec la consigne « Traite mes demandes en attente dans Maisonnée. »</p>
         </details>
       )}
 
