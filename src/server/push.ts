@@ -4,6 +4,7 @@ import { db, pushDevices, sentReminders, sessions, settings, users } from '@/db'
 import { addDays, nowIn } from '@/lib/dates'
 import { dueNotices, type Prefs } from '@/lib/reminders'
 import { actorFor } from './actor'
+import { listGaps } from './proactive'
 import { siteUrl } from './site'
 import { getHousehold, listOccurrences, listRituals, listTasks, UserError, type Actor } from './service'
 
@@ -96,13 +97,14 @@ async function remind(userId: string, at: Date, send?: Send) {
   if (!actor) return 0
   const now = nowIn(actor.timezone, at)
   const tomorrow = addDays(now.date, 1)
-  const [prefs, { members }, occurrences, tasks, rituals] = await Promise.all([
-    getPrefs(actor), getHousehold(actor), listOccurrences(actor, now.date, tomorrow), listTasks(actor, { status: 'open' }), listRituals(actor, 1),
+  const [prefs, { members }, occurrences, tasks, rituals, gaps] = await Promise.all([
+    getPrefs(actor), getHousehold(actor), listOccurrences(actor, now.date, tomorrow), listTasks(actor, { status: 'open' }), listRituals(actor, 1), listGaps(actor),
   ])
   const monday = new Date(`${now.date}T00:00:00Z`).getUTCDay() === 1
   const notices = dueNotices({
     now, tomorrow, prefs, me: actor.memberId, childIds: members.filter((m) => m.kind === 'child').map((m) => m.id), occurrences, tasks,
     toPlan: monday ? rituals.filter((r) => r.periods[0].missing).map((r) => r.title) : [],
+    questions: gaps.filter((g) => !g.key.startsWith('rituel:')).map((g) => g.question),
     // Sur Vercel, le passage a lieu au mieux tous les quarts d'heure.
     slack: process.env.VERCEL ? 15 : 0,
   })

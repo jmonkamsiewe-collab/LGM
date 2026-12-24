@@ -160,3 +160,48 @@ test('le véritable envoi refuse les adresses privées', async () => {
     expect(await nodeWebhookSender()({ url: target, headers: {}, body: '', trusted: false, signal: AbortSignal.timeout(5000) })).toEqual({ error: 'connection_refused' })
   }
 })
+
+test('demande de projet, conversation habituelle et point automatique', async () => {
+  const s = await import('@/server/service')
+  const p = await import('@/server/proactive')
+  const projectId = await s.createProject(ana, { title: 'Terrasse', scope: 'personal' })
+  await expect(r.createRequest(ben, 'x', projectId)).rejects.toThrow('introuvable')
+  await subscribe()
+  sent = []
+  await r.createRequest(ana, 'Refaire la terrasse', projectId)
+  await r.deliverRequests()
+  expect(sent[0].body.data.text).toContain(projectId)
+  expect(sent[0].body.data.text).toContain('pose d\'abord')
+  // Même avec d'anciennes instructions, l'assistant ne peut que proposer.
+  await call('ana', 'create_tasks', { tasks: [{ title: 'Poncer', scope: 'personal', projectId }] })
+  expect(await s.listTasks(ana, { projectId })).toHaveLength(0)
+  await db.update(requests).set({ createdAt: Date.now() + 5 })
+  await new Promise((done) => setTimeout(done, 10))
+  await call('ana', 'create_tasks', { tasks: [{ title: 'Louer une ponceuse', scope: 'personal', projectId }] })
+  expect((await s.listProjects(ana)).find((x) => x.id === projectId)!.proposed.map((x) => x.title)).toEqual(['Louer une ponceuse'])
+
+  await r.saveChatUrl(ana, 'https://chatgpt.com/c/abc-123?model=x')
+  expect(await r.getChatUrl(ana)).toBe('https://chatgpt.com/c/abc-123')
+  for (const bad of ['https://chatgpt.com/share/abc', 'https://evil.example/c/abc', 'javascript:alert(1)']) await expect(r.saveChatUrl(ana, bad)).rejects.toThrow('adresse')
+
+  // Ana seule a un assistant à l'écoute : Ben ne reçoit rien.
+  const noon = new Date('2027-01-12T11:00:00Z')
+  expect(await p.sendCheckups(new Date('2027-01-12T02:00:00Z'))).toBe(0)
+  expect(await p.sendCheckups(noon)).toBe(1)
+  expect(await p.sendCheckups(noon)).toBe(0)
+  const auto = (await r.listRequests(ana)).find((x) => x.auto)!
+  expect(auto.text).toContain('Terrasse')
+  await r.answerRequest(ana, auto.id, 'ok')
+  // Rien de nouveau le lendemain ; relance après trois jours.
+  expect(await p.sendCheckups(new Date(+noon + 24 * 3_600_000))).toBe(0)
+  expect(await p.sendCheckups(new Date(+noon + 73 * 3_600_000))).toBe(1)
+  await p.setProactive(ana, false)
+  expect(await p.sendCheckups(new Date(+noon + 200 * 3_600_000))).toBe(0)
+
+  const due = (await p.listGaps(ana)).find((g) => g.key === `echeance:${projectId}`)!
+  await p.answerGap(ana, due.key, '2999-01-01')
+  expect((await s.getProject(ana, projectId)).due).toBe('2999-01-01')
+  await expect(p.answerGap(ben, due.key, '2999-01-01')).rejects.toThrow('introuvable')
+  await p.snoozeGap(ana, 'ville')
+  expect((await p.listGaps(ana)).some((g) => g.key === 'ville')).toBe(false)
+})

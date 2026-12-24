@@ -5,6 +5,7 @@ import { Planner } from '@/components/planner'
 import { RitualForm } from '@/components/ritual-form'
 import { cadence, ideasFor } from '@/lib/rituals'
 import { deleteRitual } from '@/server/actions'
+import { listGrants } from '@/server/oauth'
 import { orNotFound, pageContext } from '@/server/page'
 import { findSlots, getRitual, listIdeas, listRituals, templateOptions } from '@/server/service'
 
@@ -16,7 +17,7 @@ export default async function RitualPage({ params, searchParams }: { params: Pro
   const { periods } = (await listRituals(actor)).find((r) => r.id === id)!
   const firstMissing = Math.max(0, periods.findIndex((x) => x.missing))
   const index = p && /^[0-3]$/.test(p) ? Number(p) : firstMissing
-  const [{ period, slots }, saved, templates] = await Promise.all([findSlots(actor, id, index), listIdeas(actor, id), templateOptions(actor)])
+  const [{ period, slots }, saved, templates, grants] = await Promise.all([findSlots(actor, id, index), listIdeas(actor, id), templateOptions(actor), listGrants(actor)])
   const generic = ideasFor(ritual.slot, Number(period.from.slice(5, 7))).map((i) => ({ title: i.title, why: i.why, place: '', budget: '' }))
   const planned = periods[index].planned
 
@@ -33,7 +34,7 @@ export default async function RitualPage({ params, searchParams }: { params: Pro
       {slots.length > 0 && <>
         <AskAssistant label="Demander des lieux à mon assistant"
           prompt={`Aide-moi à planifier « ${ritual.title} » (ritualId ${id}) pour ${period.label.toLowerCase()}. Regarde nos créneaux libres et ce que tu sais de nous, propose 3 à 5 idées de lieux réels adaptées à la saison et enregistre-les dans le rituel.`} />
-        <Planner key={index} ritualId={id} title={ritual.title} slots={slots} ideas={[...saved, ...generic]} />
+        <Planner assisted={grants.length > 0} key={index} ritualId={id} title={ritual.title} slots={slots} ideas={[...saved, ...generic]} />
       </>}
       <details className="panel"><summary>Modifier le rituel</summary><RitualForm ritual={ritual} templates={templates} />
         <ActionForm action={deleteRitual} confirm="Supprimer ce rituel ? Les événements déjà planifiés restent au calendrier."><input type="hidden" name="id" value={id} /><button className="link danger">Supprimer le rituel</button></ActionForm>

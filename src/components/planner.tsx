@@ -10,7 +10,7 @@ import { Icon } from './icons'
 type Idea = { id?: string; title: string; place: string; why: string; budget: string }
 
 /** Choisir une date, puis une idée, puis poser le tout au calendrier. */
-export function Planner({ ritualId, title, slots, ideas }: { ritualId: string; title: string; slots: FreeSlot[]; ideas: Idea[] }) {
+export function Planner({ ritualId, title, slots, ideas, assisted }: { assisted: boolean; ritualId: string; title: string; slots: FreeSlot[]; ideas: Idea[] }) {
   const [idea, setIdea] = useState<Idea>()
   const notes = idea ? [idea.why, idea.budget && `Budget : ${idea.budget}`].filter(Boolean).join('\n') : ''
   return (
@@ -45,7 +45,7 @@ export function Planner({ ritualId, title, slots, ideas }: { ritualId: string; t
           <Field label="Lieu"><input name="location" maxLength={300} defaultValue={idea?.place} /></Field>
         </div>
         <Field label="Notes"><textarea name="notes" rows={2} defaultValue={notes} /></Field>
-        <button className="button primary">Planifier avec les préparatifs</button>
+        <button className="button primary">{assisted ? 'Planifier et ouvrir le projet' : 'Planifier avec les préparatifs'}</button>
       </ActionForm>
     </>
   )

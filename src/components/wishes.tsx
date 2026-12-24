@@ -1,7 +1,8 @@
 'use client'
 
 import { useOptimistic, useState, useTransition } from 'react'
-import { deleteWish, saveWish, setWishDone, takeWish } from '@/server/actions'
+import Link from 'next/link'
+import { deleteWish, launchWish, saveWish, setWishDone, takeWish } from '@/server/actions'
 import type { Member, Wish } from '@/server/service'
 import { ActionForm, Field, ScopeField } from './form'
 
@@ -45,6 +46,8 @@ export function WishItem({ wish, people, me }: { wish: Wish; people: Member[]; m
         </button>
         {wish.url && <a href={wish.url} target="_blank" rel="noreferrer">Voir</a>}
       </div>
+      {!done && (wish.projectId ? <div className="launch"><Link className="button" href={`/projets/${wish.projectId}`}>Voir le projet</Link></div>
+        : (!wish.takenById || mine) && <ActionForm action={launchWish} className="launch"><input type="hidden" name="id" value={wish.id} /><button className="button">Lancer le projet</button></ActionForm>)}
       {open && (
         <div className="task-edit">
           {wish.scope === 'family' && wish.forMemberId !== me && !done && (!wish.takenById || mine) && (

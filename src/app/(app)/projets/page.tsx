@@ -22,6 +22,7 @@ export default async function ProjectsPage() {
               <Link key={p.id} href={`/projets/${p.id}`} className={`project scope-${p.scope}`}>
                 <span><strong>{p.title}</strong>{p.due && <small className={p.status === 'active' && p.due < now ? 'late' : ''}>{capitalize(relativeDay(p.due, now))}</small>}</span>
                 <div className="bar"><i style={{ width: `${(100 * p.done) / Math.max(1, p.open + p.done)}%` }} /></div>
+                {p.proposed.length > 0 && <small className="taken">{p.proposed.length} {p.proposed.length > 1 ? 'étapes proposées' : 'étape proposée'}, à valider</small>}
                 <small>{p.open + p.done ? `${p.done} sur ${p.open + p.done} fait` : 'Aucune étape'}{p.next ? `, ensuite : ${p.next.title}` : ''}</small>
               </Link>
             ))}</section>

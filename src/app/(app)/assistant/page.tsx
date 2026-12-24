@@ -2,20 +2,17 @@ import type { Metadata } from 'next'
 import { headers } from 'next/headers'
 import { ActionForm, AskAssistant, Copyable, ScopeField } from '@/components/form'
 import { Icon } from '@/components/icons'
-import { AutoRefresh } from '@/components/requests'
-import { addFact, askAssistant, deleteFact, deleteRequest, revokeGrant } from '@/server/actions'
+import { Thread } from '@/components/thread'
+import { addFact, askAssistant, deleteFact, revokeGrant, saveChatUrl, setProactive } from '@/server/actions'
 import { baseUrl, listGrants } from '@/server/oauth'
 import { pageContext } from '@/server/page'
-import { listener, listRequests } from '@/server/requests'
+import { getProactive } from '@/server/proactive'
+import { getChatUrl, listener, listRequests } from '@/server/requests'
 import { listFacts } from '@/server/service'
 
 export const metadata: Metadata = { title: 'Assistant' }
 
 const WATCH = 'Abonne-toi à l’événement request.created de Maisonnée (MCP Events), pour être prévenu dès que j’écris. Ne crée pas de vérification programmée, par exemple toutes les heures : si tu ne peux pas t’abonner à cet événement, dis-le-moi. À chaque nouvelle demande, lis-la avec list_requests, traite-la avec les outils de Maisonnée, puis réponds avec answer_request. Je t’autorise à le faire sans me redemander, sauf pour supprimer. Commence par les demandes déjà en attente.'
-const NUDGE = 'Traite maintenant mes demandes en attente dans Maisonnée, sans créer de tâche programmée.'
-
-const isOld = (ms: number) => Date.now() - ms > 10 * 60_000
-
 const ASKS = [
   ['Faire le point du matin', 'Fais-moi le point de la journée : ce qui est prévu, ce que je dois faire en priorité, et ce qu’il faut anticiper cette semaine.'],
   ['Préparer ma semaine', 'Prépare ma semaine : repère les journées trop chargées, les conflits et les tâches sans date, puis propose-moi un plan. Applique-le quand je l’ai validé.'],
@@ -25,44 +22,21 @@ const ASKS = [
 
 export default async function AssistantPage() {
   const { actor } = await pageContext()
-  const [grants, facts, requests, watcher, head] = await Promise.all([listGrants(actor), listFacts(actor), listRequests(actor), listener(actor), headers()])
+  const [grants, facts, requests, watcher, chatUrl, proactive, head] = await Promise.all([listGrants(actor), listFacts(actor), listRequests(actor), listener(actor), getChatUrl(actor), getProactive(actor), headers()])
   const url = `${baseUrl(head)}/mcp`
   const connected = grants.length > 0
-  const waiting = requests.some((r) => r.answer === null)
-  // Demande déjà transmise : inutile de proposer de la traiter à la main, sauf si la réponse tarde.
-  const stuck = requests.some((r) => r.answer === null && (!r.deliveredAt || isOld(r.deliveredAt)))
-  const thread = requests.slice(-10)
   const day = (ms: number) => new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium', timeZone: actor.timezone }).format(ms)
   return (
     <div className="narrow">
       <header className="page-head"><div><h1>Assistant</h1><p className="muted">Écris ici, ton propre assistant agit dans Maisonnée et te répond sur cette page.</p></div></header>
 
       <section>
-        {thread.length > 0 && (
-          <ul className="thread">
-            {thread.map((r) => (
-              <li key={r.id}>
-                <p className="said">{r.text.replace(/ \((project|event|ritual)Id [^)]*\)/g, '')}</p>
-                {r.answer !== null ? <p className="answer">{r.answer}</p> : (
-                  <div className="state">
-                    <span>{r.deliveredAt ? `Transmise à ${watcher ?? 'ton assistant'}, réponse en attente` : watcher ? `Envoi à ${watcher}` : 'En attente de ton assistant'}</span>
-                    <ActionForm action={deleteRequest}><input type="hidden" name="id" value={r.id} /><button className="link">Annuler</button></ActionForm>
-                  </div>
-                )}
-              </li>
-            ))}
-          </ul>
-        )}
-        {waiting && <AutoRefresh />}
-        {stuck && connected && (
-          <p className="row">
-            <a className="button" href={`https://chatgpt.com/?q=${encodeURIComponent(NUDGE)}`} target="_blank" rel="noreferrer">Traiter dans ChatGPT</a>
-            <a className="button" href={`https://claude.ai/new?q=${encodeURIComponent(NUDGE)}`} target="_blank" rel="noreferrer">Traiter dans Claude</a>
-          </p>
-        )}
+        <Thread actor={actor} requests={requests.slice(-10)} />
         <ActionForm action={askAssistant} reset className="stack">
           <textarea name="text" rows={3} required maxLength={4000} aria-label="Ta demande" placeholder="Trouve-nous un week-end au calme en février et prépare la liste" />
-          <button className="button primary">Envoyer à mon assistant</button>
+          <ScopeField />
+          <div className="row"><button className="button primary" name="mode" value="project">En faire un projet</button><button className="button" name="mode" value="ask">Juste demander</button></div>
+          <small>Un projet s’ouvre tout de suite. Ton assistant propose les étapes, tu valides avant qu’elles soient ajoutées.</small>
         </ActionForm>
       </section>
 
@@ -78,6 +52,30 @@ export default async function AssistantPage() {
           <Copyable text={WATCH} />
           <p><a className="button" href="https://chatgpt.com/" target="_blank" rel="noreferrer">Ouvrir ChatGPT</a></p>
           <p className="muted">C’est activé quand le titre de ce bloc devient « … reçoit tes demandes automatiquement ». Si Dot n’apparaît pas, ta formule ne le propose peut-être pas. Avec Claude, crée plutôt une tâche planifiée avec la consigne « Traite mes demandes en attente dans Maisonnée. »</p>
+        </details>
+      )}
+
+      {watcher && (
+        <ActionForm action={setProactive} className="panel">
+          <input type="hidden" name="on" value={proactive ? '0' : '1'} />
+          <p>{proactive ? `${watcher} prend les devants : une fois par jour au plus, il te pose ses questions sur ce qui n’avance pas.` : `${watcher} attend que tu lui écrives.`}</p>
+          <button className="button">{proactive ? 'Ne plus me relancer' : 'Me relancer de lui-même'}</button>
+        </ActionForm>
+      )}
+      {connected && (
+        <details className="panel" open={!watcher && !chatUrl}>
+          <summary>{chatUrl ? 'Conversation habituelle enregistrée' : 'Toujours utiliser la même conversation'}</summary>
+          <p>Utile si ton assistant ne reçoit pas tes demandes automatiquement, par exemple avec ChatGPT gratuit.</p>
+          <ol>
+            <li>Dans un navigateur, ouvre chatgpt.com et la conversation à garder. Elle doit contenir au moins un message.</li>
+            <li>Copie l’adresse affichée en haut, du type https://chatgpt.com/c/…</li>
+            <li>Colle-la ici :</li>
+          </ol>
+          <ActionForm action={saveChatUrl} className="stack" done="C’est enregistré.">
+            <input name="url" inputMode="url" maxLength={500} defaultValue={chatUrl} key={chatUrl} aria-label="Adresse de la conversation" placeholder="https://chatgpt.com/c/…" />
+            <button className="button">Enregistrer</button>
+          </ActionForm>
+          <p className="muted">Pour revenir à une nouvelle conversation à chaque fois, vide le champ et enregistre.</p>
         </details>
       )}
 

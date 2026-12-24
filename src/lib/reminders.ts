@@ -15,6 +15,8 @@ type Input = {
   /** Rituels dont la période en cours n'a rien de prévu. */
   toPlan: string[]
   tomorrow: string
+  /** Ce que l'app a besoin de savoir pour avancer. */
+  questions?: string[]
   /** Retard possible jusqu'au prochain passage, en minutes. */
   slack: number
 }
@@ -27,7 +29,7 @@ const list = (items: string[], max = 4) => [...items.slice(0, max), ...(items.le
 const line = (o: Occurrence) => `${o.event.startTime ? `${formatTime(o.event.startTime)} ` : ''}${o.event.title}`
 
 /** Rappels à envoyer maintenant à une personne. La clé garantit un envoi unique. */
-export function dueNotices({ now, prefs, me, childIds, occurrences, tasks, toPlan, tomorrow, slack }: Input): Notice[] {
+export function dueNotices({ now, prefs, me, childIds, occurrences, tasks, toPlan, tomorrow, slack, questions = [] }: Input): Notice[] {
   const clock = minutes(now.time)
   const due = (at: string | null) => !!at && clock >= minutes(at) && clock < minutes(at) + LATE
   const mine = tasks.filter((t) => !t.assigneeId || t.assigneeId === me)
@@ -37,11 +39,12 @@ export function dueNotices({ now, prefs, me, childIds, occurrences, tasks, toPla
   if (due(prefs.morningAt)) {
     const events = on(now.date)
     const todo = mine.filter((t) => t.plannedOn === now.date || (t.due && t.due <= now.date && !(t.plannedOn && t.plannedOn > now.date)))
-    if (events.length || todo.length || toPlan.length) {
+    if (events.length || todo.length || toPlan.length || questions.length) {
       notices.push({
         key: `matin:${now.date}`, url: '/',
-        title: events.length || todo.length ? `Aujourd’hui : ${[events.length && `${events.length} rendez-vous`, todo.length && `${plural(todo.length, 'tâche')} à faire`].filter(Boolean).join(', ')}` : 'À planifier',
-        body: list([...events.map(line), ...todo.map((t) => `À faire : ${t.title}`), ...toPlan.map((r) => `À planifier : ${r}`)], 6),
+        title: events.length || todo.length ? `Aujourd’hui : ${[events.length && `${events.length} rendez-vous`, todo.length && `${plural(todo.length, 'tâche')} à faire`].filter(Boolean).join(', ')}` : toPlan.length ? 'À planifier' : 'J’ai besoin de toi',
+        body: list([...events.map(line), ...todo.map((t) => `À faire : ${t.title}`), ...toPlan.map((r) => `À planifier : ${r}`)], 6)
+          + (questions.length ? `${events.length || todo.length || toPlan.length ? '\n' : ''}${questions[0]}` : ''),
       })
     }
   }

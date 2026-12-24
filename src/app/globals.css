@@ -251,3 +251,9 @@ form.stack + .panel { margin-top: 1.5rem; } .ask + section { margin-top: 1rem; }
 .star { color: var(--family); } hr { border: 0; border-top: 1px solid var(--line); margin: 1rem 0; width: 100%; }
 .menu { display: grid; gap: .5rem; } .menu a { display: flex; gap: .9rem; align-items: center; padding: 1rem; border-radius: var(--radius); background: var(--paper); text-decoration: none; } .menu span { display: grid; }
 .clash { padding: 0 .9rem .6rem 2.9rem; font-size: .85rem; }
+.launch { padding: 0 .9rem .7rem 2.9rem; }
+.picks .check small { display: block; color: var(--soft); } .gaps { margin-top: 1.4rem; }
+.gaps li { display: grid; gap: .5rem; padding: .9rem 1rem; margin-bottom: .4rem; border-radius: var(--radius); background: var(--paper); border-left: 4px solid var(--family); }
+.answer-gap > .bare { display: flex; gap: .5rem; } .answer-gap input:not([type=hidden]), .answer-gap select { width: 11rem; min-width: 0; }
+.meals { display: grid; gap: .8rem; } .meals > div { display: grid; grid-template-columns: 6rem 1fr 1fr; gap: .5rem; align-items: center; }
+@media (max-width: 32rem) { .meals > div { grid-template-columns: 1fr 1fr; } .meals strong { grid-column: 1 / -1; } }

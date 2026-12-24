@@ -4,9 +4,9 @@ import type { WebhookSender } from '@modelcontextprotocol/server/ext/events'
 import { nodeWebhookSender } from '@modelcontextprotocol/server/ext/events/node'
 import { and, asc, count, desc, eq, gt, isNull, lt, lte } from 'drizzle-orm'
 import { z } from 'zod'
-import { db, eventSubscriptions, oauthClients, oauthGrants, requests } from '@/db'
+import { db, eventSubscriptions, oauthClients, oauthGrants, requests, users } from '@/db'
 import { newId, randomToken, sha256 } from './crypto'
-import { UserError, type Actor } from './service'
+import { getProject, UserError, type Actor } from './service'
 
 /**
  * Demandes écrites dans l'app et remises à l'assistant de la personne.
@@ -30,28 +30,59 @@ export const useSender = (sender: WebhookSender) => { send = sender }
 const mine = (actor: Actor) => eq(requests.userId, actor.userId)
 
 /** Les 30 dernières, de la plus ancienne à la plus récente. */
-export async function listRequests(actor: Actor): Promise<Request[]> {
-  return (await db.select().from(requests).where(mine(actor)).orderBy(desc(requests.createdAt)).limit(30)).reverse()
+export async function listRequests(actor: Actor, projectId?: string): Promise<Request[]> {
+  return (await db.select().from(requests).where(and(mine(actor), projectId ? eq(requests.projectId, projectId) : undefined)).orderBy(desc(requests.createdAt)).limit(30)).reverse()
 }
 
-export async function createRequest(actor: Actor, raw: string) {
+/** Ce que lit l'assistant. La consigne part avec chaque demande : ses instructions générales peuvent dater. */
+export const requestText = (r: Request) => (r.auto ? `${r.text}
+
+[Point automatique envoyé par Maisonnée. Comporte-toi en assistant personnel qui prend les devants : lis get_overview, choisis les 1 à 3 sujets les plus urgents, et réponds avec answer_request par un message court et chaleureux qui pose des questions précises, en proposant à chaque fois une ou deux réponses possibles. Signale aussi un conflit ou un oubli que tu remarques. Ne crée et ne modifie rien sans accord. Ne repose pas une question déjà posée dans les derniers échanges.]` : r.projectId ? `${r.text}
+
+[Demande liée au projet ${r.projectId}, déjà créé dans Maisonnée : list_projects donne ses notes, n'en crée pas un autre. S'il te manque une information importante (budget, délai, contraintes, goûts), pose d'abord 2 à 4 questions avec answer_request, sans proposer d'étapes. Sinon, cherche ce qu'il faut savoir, puis propose des étapes concrètes et datées avec create_tasks et ce projectId. Elles restent des propositions tant que la personne ne les a pas validées dans l'app. Une nouvelle liste remplace la précédente : redonne-la complète. Ajuste le titre et les notes avec update_project si utile, et termine par answer_request.]` : r.text)
+
+/** Vérifie qu'une demande peut partir, avant de créer ce qui l'accompagne. */
+export async function checkRequest(actor: Actor, raw: string) {
   const text = raw.trim()
   if (!text) throw new UserError('Écris ta demande.')
   if (text.length > 4000) throw new UserError('Demande trop longue : 4000 caractères au maximum.')
   const [{ waiting }] = await db.select({ waiting: count() }).from(requests).where(and(mine(actor), isNull(requests.answer)))
   if (waiting >= 15) throw new UserError('15 demandes attendent déjà une réponse. Supprime celles qui ne servent plus.')
+  return text
+}
+
+export async function createRequest(actor: Actor, raw: string, projectId: string | null = null, auto = false) {
+  const text = await checkRequest(actor, raw)
+  if (projectId) await getProject(actor, projectId)
   const id = newId()
-  await db.insert(requests).values({ id, userId: actor.userId, text })
+  await db.insert(requests).values({ id, userId: actor.userId, text, projectId, auto })
   return id
 }
 
 export async function answerRequest(actor: Actor, id: string, answer: string) {
   const done = await db.update(requests).set({ answer, answeredAt: Date.now() })
-    .where(and(eq(requests.id, id), mine(actor), isNull(requests.answer))).returning({ id: requests.id })
+    .where(and(eq(requests.id, id), mine(actor), isNull(requests.answer))).returning({ projectId: requests.projectId })
   if (!done.length) throw new UserError('Demande introuvable ou déjà traitée.')
+  return done[0]
 }
 
 export const deleteRequest = async (actor: Actor, id: string) => { await db.delete(requests).where(and(eq(requests.id, id), mine(actor))) }
+
+/* ---------- Conversation habituelle ---------- */
+
+export async function getChatUrl(actor: Actor) {
+  const [row] = await db.select({ url: users.chatUrl }).from(users).where(eq(users.id, actor.userId))
+  return row?.url ?? ''
+}
+
+export async function saveChatUrl(actor: Actor, raw: string) {
+  const parsed = URL.canParse(raw) ? new URL(raw) : null
+  const known = parsed?.protocol === 'https:' && (
+    (parsed.host === 'chatgpt.com' && /^\/(g\/[\w-]+\/)?c\/[\w:-]+\/?$/.test(parsed.pathname))
+    || (parsed.host === 'claude.ai' && /^\/chat\/[\w-]+\/?$/.test(parsed.pathname)))
+  if (raw && !known) throw new UserError('Ce n’est pas l’adresse d’une conversation. Elle ressemble à https://chatgpt.com/c/… ; un lien de partage ne convient pas.')
+  await db.update(users).set({ chatUrl: known ? `https://${parsed!.host}${parsed!.pathname}` : '' }).where(eq(users.id, actor.userId))
+}
 
 /* ---------- Envoi ---------- */
 
@@ -105,7 +136,7 @@ export async function deliverRequests(userId?: string) {
       const secrets = [sub.secret, ...(sub.previousSecret && sub.previousUntil > Date.now() ? [sub.previousSecret] : [])]
       const eventId = `evt_${request.id}`
       const outcome = await post(sub, secrets, eventId, {
-        eventId, name: EVENT, timestamp: new Date(request.createdAt).toISOString(), data: { request_id: request.id, text: request.text }, cursor: null,
+        eventId, name: EVENT, timestamp: new Date(request.createdAt).toISOString(), data: { request_id: request.id, text: requestText(request) }, cursor: null,
       }).catch(() => ({ error: 'connection_refused' as const }))
       accepted = 'status' in outcome && outcome.status >= 200 && outcome.status < 300
       if (accepted) break

@@ -5,7 +5,9 @@ import { Icon } from '@/components/icons'
 export const metadata: Metadata = { title: 'Plus' }
 
 const PAGES = [
+  ['/repas', 'Repas', 'meal', 'La semaine, puis la liste de courses'],
   ['/wishlist', 'Wishlist', 'wish', 'Achats, cadeaux, lieux et activités'],
+  ['/rythme', 'Mon rythme', 'today', 'Heures de forme, travail, pauses et marge'],
   ['/rituels', 'Rituels', 'ritual', 'Le week-end du mois et les autres rendez-vous réguliers'],
   ['/famille', 'Foyer', 'family', 'Membres, rappels et invitations'],
 ] as const

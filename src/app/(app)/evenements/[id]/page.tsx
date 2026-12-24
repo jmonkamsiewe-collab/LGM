@@ -6,9 +6,9 @@ import { Avatar, TaskList } from '@/components/tasks'
 import { diffDays, format, formatSpan, formatTime } from '@/lib/dates'
 import { guessTemplate, offsetLabel } from '@/lib/prep'
 import { describe } from '@/lib/recurrence'
-import { addStep, deleteEvent, removeStep, resumeRoutine, saveTemplate, skipOccurrence } from '@/server/actions'
+import { addStep, deleteEvent, launchEvent, removeStep, resumeRoutine, saveTemplate, skipOccurrence } from '@/server/actions'
 import { orNotFound, pageContext } from '@/server/page'
-import { childAges, getEvent, listSteps, listTasks, templateOptions, type TaskRow } from '@/server/service'
+import { childAges, eventProject, getEvent, listSteps, listTasks, templateOptions, type TaskRow } from '@/server/service'
 
 const SCOPE = { family: 'Famille', personal: 'Perso', work: 'Pro' }
 
@@ -40,7 +40,7 @@ export default async function EventPage({ params, searchParams }: { params: Prom
   const { actor, now, members } = await pageContext()
   const event = await orNotFound(getEvent(actor, id))
   const tasks = await listTasks(actor, { eventId: id })
-  const steps = await listSteps(actor, id)
+  const [steps, project] = await Promise.all([listSteps(actor, id), eventProject(actor, id)])
   const people = members.filter((m) => event.memberIds.includes(m.id))
   const left = diffDays(now, event.startDate)
   const ages = childAges(people, now)
@@ -66,6 +66,8 @@ export default async function EventPage({ params, searchParams }: { params: Prom
           </ActionForm>
         )}
         <div className="row">
+          {project ? <Link className="button" href={`/projets/${project.id}`}>Voir le projet</Link>
+            : <ActionForm action={launchEvent}><input type="hidden" name="id" value={id} /><button className="button">En faire un projet</button></ActionForm>}
           <Link className="button" href={`/evenements/${id}/modifier`}>Modifier</Link>
           {event.recurrence && date && !event.exdates.includes(date) && (
             <ActionForm action={skipOccurrence} confirm={`Annuler seulement le ${format(date, 'long')} ?`}>

@@ -1,13 +1,16 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import { EventCard, Timeline } from '@/components/day'
+import { Gaps } from '@/components/gaps'
 import { AskAssistant } from '@/components/form'
 import { QuickTask, TaskList } from '@/components/tasks'
 import { addDays, capitalize, diffDays, format, isDate, nowIn, range, relativeDay, startOfWeek } from '@/lib/dates'
 import { buildDay } from '@/lib/day'
 import { cadence } from '@/lib/rituals'
+import { dayLoad, duration } from '@/lib/planning'
 import { pageContext } from '@/server/page'
-import { getDay, listOccurrences, listRituals, listTasks } from '@/server/service'
+import { listGaps } from '@/server/proactive'
+import { getDay, getRhythm, listOccurrences, listRituals, listTasks } from '@/server/service'
 
 export const metadata: Metadata = { title: 'Ma journée' }
 
@@ -16,10 +19,11 @@ export default async function DayPage({ searchParams }: { searchParams: Promise<
   const { actor, now, members } = await pageContext()
   const day = jour && isDate(jour) ? jour : now
   const everyone = vue === 'foyer'
-  const [{ occurrences, tasks }, ahead, open, rituals] = await Promise.all([
-    getDay(actor, day, everyone), listOccurrences(actor, now, addDays(now, 60)), listTasks(actor, { status: 'open' }), listRituals(actor, 2),
+  const [{ occurrences, tasks }, ahead, open, rituals, { rhythm }, gaps] = await Promise.all([
+    getDay(actor, day, everyone), listOccurrences(actor, now, addDays(now, 60)), listTasks(actor, { status: 'open' }), listRituals(actor, 2), getRhythm(actor), day === now ? listGaps(actor) : [],
   ])
-  const { rows, allDay, toPlace } = buildDay(day, occurrences, tasks, nowIn(actor.timezone))
+  const { rows, allDay, toPlace } = buildDay(day, occurrences, tasks, nowIn(actor.timezone), rhythm)
+  const load = dayLoad(day, occurrences, tasks, rhythm, nowIn(actor.timezone))
   const total = occurrences.length + tasks.length
   const done = occurrences.filter((o) => o.done).length + tasks.filter((t) => t.status === 'done').length
   const priorities = tasks.filter((t) => t.priority && t.plannedOn === day)
@@ -28,9 +32,10 @@ export default async function DayPage({ searchParams }: { searchParams: Promise<
     const q = new URLSearchParams({ ...(d !== now && { jour: d }), ...(all && { vue: 'foyer' }) }).toString()
     return q ? `/?${q}` : '/'
   }
+  // La période en cours est déjà dans les questions de l'app.
   const toPlan = rituals.flatMap((r) => {
     const p = r.periods.findIndex((x) => x.missing)
-    return p < 0 ? [] : [{ ritual: r, index: p, period: r.periods[p] }]
+    return p < 1 ? [] : [{ ritual: r, index: p, period: r.periods[p] }]
   })
   // Les événements ponctuels qui ont des préparatifs en cours.
   const preparing = ahead
@@ -57,6 +62,12 @@ export default async function DayPage({ searchParams }: { searchParams: Promise<
         {day !== now && <Link href={href(now)}>Revenir à aujourd’hui</Link>}
       </div></div>
       {total > 0 && <div className="progress"><div className="bar"><i style={{ width: `${(100 * done) / total}%` }} /></div><small>{done} sur {total} fait</small></div>}
+      {!everyone && day >= now && load.free > 0 && (
+        <p className={load.planned > load.budget ? 'late' : 'muted'}>
+          {duration(load.planned)} de tâches prévues, {duration(load.budget)} conseillées au plus{day === now ? ' d’ici ce soir' : ''}.{load.planned > load.budget && ' Reporte ce qui compte le moins.'} <Link href="/rythme">Mon rythme</Link>
+        </p>
+      )}
+      <Gaps gaps={gaps} people={members} />
       <div className="columns">
         <div>
           {priorities.length > 0 && <section><h2>Priorités du jour</h2><TaskList tasks={priorities} people={members} today={now} day={day} /></section>}
@@ -74,7 +85,7 @@ export default async function DayPage({ searchParams }: { searchParams: Promise<
             {toPlace.length > 0 ? <TaskList tasks={toPlace} people={members} today={now} day={day} /> : <p className="muted">Tout a trouvé sa place.</p>}
           </section>
           {day >= now && <AskAssistant label="Organiser cette journée avec mon assistant"
-            prompt={`Organise ma journée du ${format(day, 'long')} (date ${day}) : regarde-la avec get_day, choisis au plus 3 priorités et place mes tâches dans les moments libres avec plan_day. Laisse des pauses et de la marge. Résume ensuite le plan en quelques lignes, avec ce que tu me conseilles de reporter.`} />}
+            prompt={`Organise ma journée du ${format(day, 'long')} (date ${day}) : lis get_day et applique sa méthode, en respectant mon rythme et le temps conseillé, puis enregistre avec plan_day. Résume ensuite le plan en quelques lignes, avec ce que tu me conseilles de reporter.`} />}
           {finished.length > 0 && <details className="panel"><summary>Terminées <span className="count">{finished.length}</span></summary><TaskList tasks={finished} people={members} today={now} /></details>}
           {day === now && <p><Link href={href(addDays(now, 1))}>Préparer demain</Link></p>}
           {day === now && toPlan.length > 0 && (

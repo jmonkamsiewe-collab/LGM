@@ -5,10 +5,11 @@ import { headers } from 'next/headers'
 import { redirect } from 'next/navigation'
 import { after } from 'next/server'
 import { z, ZodError } from 'zod'
-import { isTimezone } from '@/lib/dates'
+import { addDays, isTimezone, range } from '@/lib/dates'
 import { firstDay } from '@/lib/routine'
 import * as auth from './auth'
 import * as oauth from './oauth'
+import * as proactive from './proactive'
 import * as push from './push'
 import * as requests from './requests'
 import * as service from './service'
@@ -271,12 +272,69 @@ export async function saveProject(form: FormData) {
   })
 }
 
+export async function settleProposals(form: FormData) {
+  return run(async (actor) => {
+    const accepted = str(form, 'decision') === 'refuse' ? [] : form.getAll('step').map(String)
+    if (str(form, 'decision') !== 'refuse' && !accepted.length) return { error: 'Coche au moins une étape, ou refuse tout.' }
+    await service.settleProposals(actor, str(form, 'id'), form.getAll('shown').map(String), accepted)
+  })
+}
+
 export async function deleteProject(form: FormData) {
   return run(async (actor) => {
     await service.deleteProject(actor, str(form, 'id'))
     revalidatePath('/', 'layout')
     redirect('/projets')
   })
+}
+
+export async function launchEvent(form: FormData) {
+  return run(async (actor) => {
+    const text = 'Prépare ce moment avec moi : ce qu’il faut réserver, acheter et organiser.'
+    await requests.checkRequest(actor, text)
+    const { projectId, created } = await service.launchEvent(actor, str(form, 'id'))
+    if (created) await startProject(actor, projectId, text)
+    redirect(`/projets/${projectId}`)
+  })
+}
+
+export async function saveMeals(form: FormData) {
+  return run(async (actor) => {
+    const week = service.eventInput.shape.startDate.parse(str(form, 'week'))
+    const input = range(week, addDays(week, 6)).flatMap((day) => (['lunch', 'dinner'] as const).map((slot) => service.mealInput.parse({ date: day, slot, title: str(form, `${slot}:${day}`) })))
+    const text = 'Voici nos repas de la semaine. Prépare la liste de courses, regroupée par rayon, avec les quantités pour nous tous.'
+    await requests.checkRequest(actor, text)
+    const [shopping] = await service.planMeals(actor, input)
+    if (!shopping) return { error: 'Note au moins un repas.' }
+    revalidatePath('/', 'layout')
+    if (shopping.changed) await startProject(actor, shopping.projectId, text)
+    redirect(`/projets/${shopping.projectId}`)
+  })
+}
+
+export async function saveRhythm(form: FormData) {
+  return run(async (actor) => {
+    const input = service.rhythmInput.parse({
+      ...Object.fromEntries(['dayStart', 'dayEnd', 'peak', 'breakStart', 'workStart', 'workEnd'].map((key) => [key, str(form, key)])),
+      ...Object.fromEntries(['breakMinutes', 'fill', 'margin'].map((key) => [key, Number(str(form, key))])),
+      workDays: form.getAll('workDays').map(Number),
+    })
+    await service.saveRhythm(actor, input)
+  })
+}
+
+/* Questions de l'app */
+
+export async function answerGap(form: FormData) {
+  return run(async (actor) => { await proactive.answerGap(actor, str(form, 'key'), str(form, 'value')) })
+}
+
+export async function snoozeGap(form: FormData) {
+  return run((actor) => proactive.snoozeGap(actor, str(form, 'key')))
+}
+
+export async function setProactive(form: FormData) {
+  return run(async (actor) => { await proactive.setProactive(actor, str(form, 'on') === '1') })
 }
 
 /* Wishlist */
@@ -296,6 +354,16 @@ export async function saveWish(form: FormData) {
 
 export async function setWishDone(id: string, done: boolean) {
   return run((actor) => service.updateWish(actor, id, { done: Boolean(done) }))
+}
+
+export async function launchWish(form: FormData) {
+  return run(async (actor) => {
+    const text = 'Prépare le plan de ce projet, issu de ma wishlist.'
+    await requests.checkRequest(actor, text)
+    const { projectId, created } = await service.launchWish(actor, str(form, 'id'))
+    if (created) await startProject(actor, projectId, text)
+    redirect(`/projets/${projectId}`)
+  })
 }
 
 export async function takeWish(form: FormData) {
@@ -337,7 +405,10 @@ export async function planRitual(form: FormData) {
     const input = service.eventInput.pick({ title: true, location: true, notes: true, startDate: true }).parse({
       title: str(form, 'title'), location: str(form, 'location'), notes: str(form, 'notes'), startDate,
     })
-    const id = await service.planRitual(actor, str(form, 'id'), { ...input, endDate })
+    // Avec un assistant relié, il prépare un plan sur mesure ; sinon, les préparatifs types servent de base.
+    const assisted = (await oauth.listGrants(actor)).length > 0
+    const id = await service.planRitual(actor, str(form, 'id'), { ...input, endDate }, !assisted)
+    if (assisted) await startProject(actor, (await service.launchEvent(actor, id)).projectId, 'Prépare ce moment avec moi : ce qu’il faut réserver, acheter et organiser.')
     revalidatePath('/', 'layout')
     redirect(`/evenements/${id}`)
   })
@@ -383,10 +454,31 @@ export async function deleteFact(form: FormData) {
   return run(async (actor) => { await service.deleteFact(actor, str(form, 'id')) })
 }
 
+const deliver = (actor: Actor) => after(() => requests.deliverRequests(actor.userId).catch((error) => console.error('demande', error)))
+
+/** Confie un nouveau projet à l'assistant, puis l'ouvre. */
+async function startProject(actor: Actor, projectId: string, text: string) {
+  await requests.createRequest(actor, text, projectId)
+  deliver(actor)
+  revalidatePath('/', 'layout')
+  redirect(`/projets/${projectId}`)
+}
+
+export async function saveChatUrl(form: FormData) {
+  return run((actor) => requests.saveChatUrl(actor, str(form, 'url')))
+}
+
 export async function askAssistant(form: FormData) {
   return run(async (actor) => {
-    await requests.createRequest(actor, str(form, 'text'))
-    after(() => requests.deliverRequests(actor.userId).catch((error) => console.error('demande', error)))
+    const text = str(form, 'text')
+    if (str(form, 'mode') === 'project') {
+      await requests.checkRequest(actor, text)
+      const first = text.split('\n')[0]
+      const title = first.length > 80 ? `${first.slice(0, 80).replace(/\s+\S*$/, '')}…` : first
+      return startProject(actor, await service.createProject(actor, { title, scope: service.eventInput.shape.scope.parse(str(form, 'scope')), notes: text }), text)
+    }
+    await requests.createRequest(actor, text, orNull(form, 'projectId'))
+    deliver(actor)
     if (str(form, 'open')) {
       revalidatePath('/', 'layout')
       redirect('/assistant')

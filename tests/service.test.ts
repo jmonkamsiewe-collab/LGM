@@ -109,7 +109,13 @@ test('OAuth : PKCE, code à usage unique, renouvellement, révocation', async ()
 })
 
 test('projet : ses tâches suivent sa visibilité, puis disparaissent avec lui', async () => {
-  const id = await s.createProject(ana, { title: 'Cuisine', scope: 'family' }, [{ title: 'Devis', due: addDays(now, 5) }, { title: 'Peinture' }])
+  const id = await s.createProject(ana, { title: 'Cuisine', scope: 'family' }, [{ title: 'Devis', due: addDays(now, 5) }, { title: 'Peinture' }, { title: 'Dorure' }])
+  // Rien n'est ajouté sans validation.
+  const { proposed, open } = (await s.listProjects(ben)).find((p) => p.id === id)!
+  expect([proposed.length, open]).toEqual([3, 0])
+  await expect(s.settleProposals(eve, id, proposed.map((p) => p.id), [])).rejects.toThrow('introuvable')
+  expect(await s.settleProposals(ben, id, proposed.map((p) => p.id), proposed.filter((p) => p.title !== 'Dorure').map((p) => p.id))).toBe(2)
+  expect((await s.listProjects(ben)).find((p) => p.id === id)!.proposed).toHaveLength(0)
   const mine = await s.createTask(ben, { title: 'Choisir la couleur', scope: 'personal', projectId: id })
   expect((await s.getTask(ana, mine)).scope).toBe('family')
   await s.setTaskDone(ben, mine, true)
@@ -175,4 +181,50 @@ test('ma journée : placer, reporter, prioriser, cocher', async () => {
   await expect(s.checkEvent(ben, sport, now, true)).rejects.toThrow('introuvable')
   await expect(s.checkEvent(ana, sport, addDays(now, -1), true)).rejects.toThrow('ce jour-là')
   await s.deleteEvent(ana, sport)
+})
+
+test('envie, repas et rendez-vous deviennent des projets, sans doublon ni fuite', async () => {
+  const gift = await s.createWish(ana, { title: 'Montre', scope: 'family', kind: 'gift', forMemberId: 'ben' } as never)
+  const { projectId } = await s.launchWish(ana, gift)
+  expect(await s.launchWish(ana, gift)).toEqual({ projectId, created: false })
+  expect((await s.getProject(ana, projectId)).scope).toBe('personal')
+  await expect(s.getProject(ben, projectId)).rejects.toThrow('introuvable')
+  expect((await s.listWishes(ben)).find((w) => w.id === gift)).toMatchObject({ takenById: null, projectId: null })
+  // La personne lance sa propre envie : rien ne trahit la surprise, et le projet secret reste relié.
+  expect((await s.launchWish(ben, gift)).created).toBe(true)
+  expect((await s.listWishes(ana)).find((w) => w.id === gift)!.projectId).toBe(projectId)
+
+  const toy = await s.createWish(ana, { title: 'Vélo', scope: 'family', kind: 'buy' } as never)
+  const bike = await s.launchWish(ana, toy)
+  await expect(s.launchWish(ben, toy)).rejects.toThrow('Quelqu’un d’autre')
+  await s.updateProject(ana, bike.projectId, { status: 'done' })
+  expect((await s.listWishes(ben)).find((w) => w.id === toy)!.done).toBe(true)
+  await s.deleteProject(ana, bike.projectId)
+
+  const [first] = await s.planMeals(ana, [{ date: '2031-03-04', slot: 'dinner', title: 'Lasagnes' }])
+  const [again] = await s.planMeals(ben, [{ date: '2031-03-05', slot: 'lunch', title: 'Soupe' }])
+  expect(first).toMatchObject({ week: '2031-03-03', changed: true })
+  expect(again.projectId).toBe(first.projectId)
+  expect((await s.getProject(ben, first.projectId)).notes).toMatch(/Lasagnes\n.*Soupe/)
+  expect((await s.planMeals(ben, [{ date: '2031-03-05', slot: 'lunch', title: 'Soupe' }]))[0].changed).toBe(false)
+  expect(await s.listMeals(eve, '2031-03-03', '2031-03-09')).toEqual([])
+
+  const trip = await s.createEvent(ana, { ...base, title: 'Séminaire', scope: 'work', startDate: addDays(now, 20) })
+  const event = await s.launchEvent(ana, trip)
+  expect(await s.getProject(ana, event.projectId)).toMatchObject({ scope: 'work', due: addDays(now, 20) })
+  expect((await s.launchEvent(ana, trip)).created).toBe(false)
+})
+
+test('plan refusé : rien n’est écrit', async () => {
+  const day = addDays(now, 9)
+  const a = await s.createTask(ana, { title: 'Bien', scope: 'personal' })
+  const b = await s.createTask(ana, { title: 'Mal', scope: 'personal' })
+  await expect(s.planDay(ana, day, [{ taskId: a, at: '10:00', minutes: 30 }, { taskId: b, at: '10:10', minutes: 30 }])).rejects.toThrow('Plan refusé')
+  expect((await s.getTask(ana, a)).plannedOn).toBeNull()
+  await s.planDay(ana, day, [{ taskId: a, at: '10:00', minutes: 30 }, { taskId: b, at: '10:40', minutes: 30 }])
+  expect((await s.getTask(ana, b)).plannedAt).toBe('10:40')
+  await expect(s.planDay(ben, day, [{ taskId: a, minutes: 30 }])).rejects.toThrow('introuvable')
+  await s.saveRhythm(ana, { peak: 'evening' })
+  expect(await s.getRhythm(ana)).toMatchObject({ known: true, rhythm: { peak: 'evening', fill: 60 } })
+  await expect(s.saveRhythm(ana, { dayEnd: '08:30' })).rejects.toThrow('deux heures')
 })

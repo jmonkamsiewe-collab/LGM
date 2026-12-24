@@ -1,3 +1,4 @@
+import type { Rhythm } from '@/lib/planning'
 import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
 import type { Recurrence } from '@/lib/recurrence'
 
@@ -38,6 +39,14 @@ export const users = sqliteTable('users', {
   morningAt: text('morning_at').default('07:30'),
   eveningAt: text('evening_at').default('20:00'),
   beforeMinutes: integer('before_minutes').notNull().default(30),
+  /** Conversation habituelle avec l'assistant, rouverte à chaque relance manuelle. */
+  chatUrl: text('chat_url').notNull().default(''),
+  /** Rythme de vie, voir lib/planning ; nul = pas encore décrit. */
+  rhythm: text('rhythm', { mode: 'json' }).$type<Rhythm>(),
+  /** Points automatiques : l'assistant relance de lui-même sur ce qui n'avance pas. */
+  proactive: integer('proactive', { mode: 'boolean' }).notNull().default(true),
+  checkupAt: integer('checkup_at').notNull().default(0),
+  checkupKeys: text('checkup_keys').notNull().default(''),
   createdAt: createdAt(),
 })
 
@@ -151,8 +160,35 @@ export const projects = sqliteTable('projects', {
   notes: text('notes').notNull().default(''),
   due: text('due'),
   status: text('status', { enum: PROJECT_STATUS }).notNull().default('active'),
+  /** Origine : `repas:<lundi>` ou `evenement:<id>`. Évite d'ouvrir deux projets pour la même chose. */
+  source: text('source'),
   createdAt: createdAt(),
 }, (t) => [index('projects_household').on(t.householdId)])
+
+export const MEAL_SLOTS = ['lunch', 'dinner'] as const
+export const meals = sqliteTable('meals', {
+  householdId: text('household_id').notNull().references(() => households.id),
+  day: text('day').notNull(),
+  slot: text('slot', { enum: MEAL_SLOTS }).notNull(),
+  title: text('title').notNull(),
+}, (t) => [primaryKey({ columns: [t.householdId, t.day, t.slot] })])
+
+/** Questions repoussées à plus tard. */
+export const snoozes = sqliteTable('snoozes', {
+  userId: text('user_id').notNull().references(() => users.id),
+  key: text('key').notNull(),
+  until: integer('until').notNull(),
+}, (t) => [primaryKey({ columns: [t.userId, t.key] })])
+
+/** Étapes proposées par l'assistant : elles ne deviennent des tâches qu'une fois validées dans l'app. */
+export const proposals = sqliteTable('proposals', {
+  id: id(),
+  projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  title: text('title').notNull(),
+  due: text('due'),
+  notes: text('notes').notNull().default(''),
+  createdAt: createdAt(),
+}, (t) => [index('proposals_project').on(t.projectId)])
 
 export const wishes = sqliteTable('wishes', {
   id: id(),
@@ -169,6 +205,8 @@ export const wishes = sqliteTable('wishes', {
   /** Qui s'en occupe. Caché à la personne à qui l'envie est destinée. */
   takenById: text('taken_by_id').references(() => members.id),
   done: integer('done', { mode: 'boolean' }).notNull().default(false),
+  /** Projet lancé à partir de cette envie. */
+  projectId: text('project_id').references(() => projects.id, { onDelete: 'set null' }),
   createdAt: createdAt(),
 }, (t) => [index('wishes_household').on(t.householdId)])
 
@@ -250,10 +288,13 @@ export const requests = sqliteTable('requests', {
   userId: text('user_id').notNull().references(() => users.id),
   text: text('text').notNull(),
   answer: text('answer'),
+  projectId: text('project_id').references(() => projects.id, { onDelete: 'set null' }),
   answeredAt: integer('answered_at'),
   /** Transmise à l'assistant, qui a accusé réception. */
   deliveredAt: integer('delivered_at'),
   attempts: integer('attempts').notNull().default(0),
+  /** Envoyée par l'app et non écrite par la personne. */
+  auto: integer('auto', { mode: 'boolean' }).notNull().default(false),
   createdAt: createdAt(),
 }, (t) => [index('requests_user').on(t.userId, t.createdAt)])
 

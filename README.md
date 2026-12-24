@@ -11,6 +11,10 @@ L’organisateur du foyer : agenda, tâches, préparatifs et rituels, partagés 
 - **Routine** : la semaine type du foyer, avec saisie rapide, préparatifs de la veille et mise en pause pendant les vacances.
 - **Modèles du foyer** : la liste d’un événement peut devenir un modèle réutilisable.
 - **Ma journée** : agenda, routines et tâches heure par heure, moments libres, 3 priorités, tâches à caser et report au lendemain.
+- **Mon rythme** : heures de forme, travail, pause, marge et remplissage. L'app contrôle chaque plan de l'assistant et refuse celui qui ne tient pas (`src/lib/planning.ts`).
+- **J'ai besoin de toi** : l'app demande ce qui manque pour avancer ; l'assistant relance au plus une fois par jour (`src/server/proactive.ts`).
+- **Repas** : la semaine, puis un projet « Courses » dont l'assistant propose la liste.
+- **Étapes proposées** : dans un projet, l'assistant propose et la personne valide.
 - **Projets** : un objectif, ses étapes et son avancement. Les étapes sont des tâches ordinaires.
 - **Wishlist** : achats, cadeaux, lieux et activités. « Je m’en occupe » reste caché à la personne concernée.
 - **Rappels** sur téléphone et ordinateur : point du matin, préparatifs la veille au soir, alerte avant un événement. Chacun règle ses horaires.

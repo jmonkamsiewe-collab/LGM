@@ -1,7 +1,8 @@
-import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lte, ne, or, type SQL } from 'drizzle-orm'
+import { and, asc, desc, eq, getTableColumns, gte, inArray, isNotNull, isNull, lt, lte, max, ne, or, type SQL } from 'drizzle-orm'
 import { z } from 'zod'
-import { db, eventChecks, events, facts, households, members, prepSteps, PROJECT_STATUS, projects, rituals, SCOPES, suggestions, tasks, templates, WISH_KINDS, wishes, type Scope } from '@/db'
-import { addDays, diffDays, isDate, nowIn } from '@/lib/dates'
+import { db, eventChecks, events, facts, households, MEAL_SLOTS, meals, members, prepSteps, PROJECT_STATUS, projects, proposals, requests, rituals, SCOPES, suggestions, tasks, templates, WISH_KINDS, wishes, users, type Scope } from '@/db'
+import { addDays, capitalize, diffDays, format, isDate, nowIn, startOfWeek } from '@/lib/dates'
+import { DEFAULT_RHYTHM, reviewPlan, toMinutes, type Rhythm } from '@/lib/planning'
 import { dueDate, TEMPLATES, templateSteps, type Step } from '@/lib/prep'
 import { occurrences } from '@/lib/recurrence'
 import { candidates, periods } from '@/lib/rituals'
@@ -272,6 +273,7 @@ export async function deleteEvent(actor: Actor, id: string) {
     db.delete(tasks).where(eq(tasks.eventId, id)),
     db.delete(prepSteps).where(eq(prepSteps.eventId, id)),
     db.delete(eventChecks).where(eq(eventChecks.eventId, id)),
+    db.update(projects).set({ source: null }).where(eq(projects.source, `evenement:${id}`)),
     db.delete(events).where(eq(events.id, id)),
   ])
 }
@@ -490,6 +492,46 @@ export async function planTask(actor: Actor, id: string, plan: Pick<TaskInput, '
   await updateTask(actor, id, { ...plan, ...(plan.plannedOn && !task.assigneeId && { assigneeId: actor.memberId }) })
 }
 
+export const rhythmInput = z.object({
+  dayStart: time, dayEnd: time, peak: z.enum(['morning', 'afternoon', 'evening']).describe('Moment de meilleure concentration'),
+  breakStart: time, breakMinutes: z.number().int().min(0).max(180),
+  workDays: z.array(z.number().int().min(1).max(7)).max(7).describe('1 = lundi ; vide sans horaires de travail'), workStart: time, workEnd: time,
+  fill: z.number().int().min(20).max(80).describe('Part du temps libre à remplir, en %'), margin: z.number().int().min(0).max(60),
+})
+
+export async function getRhythm(actor: Actor): Promise<{ rhythm: Rhythm; known: boolean }> {
+  const [row] = await db.select({ rhythm: users.rhythm }).from(users).where(eq(users.id, actor.userId))
+  return { rhythm: { ...DEFAULT_RHYTHM, ...row?.rhythm }, known: Boolean(row?.rhythm) }
+}
+
+export async function saveRhythm(actor: Actor, changes: Partial<Rhythm>) {
+  const next = { ...(await getRhythm(actor)).rhythm, ...changes }
+  if (toMinutes(next.dayEnd) - toMinutes(next.dayStart) < 120) throw new UserError('La journée doit durer au moins deux heures.')
+  if (next.workDays.length && next.workEnd <= next.workStart) throw new UserError('Le travail doit finir après avoir commencé.')
+  await db.update(users).set({ rhythm: next }).where(eq(users.id, actor.userId))
+}
+
+type PlanItem = { taskId: string; at?: string | null; minutes?: number | null; priority?: boolean }
+
+/** Plan proposé par l'assistant : contrôlé en entier avant d'écrire quoi que ce soit. */
+export async function planDay(actor: Actor, day: string, items: PlanItem[]) {
+  const [{ rhythm }, current, all] = await Promise.all([getRhythm(actor), getDay(actor, day), listTasks(actor, { status: 'open' })])
+  const planned = new Map<string, TaskRow>()
+  for (const { taskId, at = null, minutes, priority } of items) {
+    const task = all.find((t) => t.id === taskId)
+    if (!task) throw new UserError(`Tâche introuvable ou déjà faite : ${taskId}.`)
+    if (!isMine(actor, task)) throw new UserError(`« ${task.title} » est confiée à quelqu’un d’autre.`)
+    planned.set(taskId, { ...task, plannedOn: day, plannedAt: at, minutes: minutes ?? task.minutes, priority: priority ?? (task.plannedOn === day && task.priority) })
+  }
+  const after = [...current.tasks.filter((t) => !planned.has(t.id)), ...planned.values()]
+  const problems = reviewPlan(day, current.occurrences, after, [...planned.keys()], rhythm, nowIn(actor.timezone))
+  if (problems.length) throw new UserError(`Plan refusé, rien n’a été enregistré. Corrige puis renvoie-le en entier :\n- ${problems.join('\n- ')}`)
+  // Libérer d'abord les priorités retirées, pour ne pas dépasser trois en cours de route.
+  for (const t of [...planned.values()].sort((a, b) => Number(a.priority) - Number(b.priority))) {
+    await planTask(actor, t.id, { plannedOn: day, plannedAt: t.plannedAt, minutes: t.minutes, priority: t.priority })
+  }
+}
+
 export async function checkEvent(actor: Actor, id: string, day: string, done: boolean) {
   const event = await getEvent(actor, id)
   if (!occurrences(event, day, day).length) throw new UserError('Cet événement n’a pas lieu ce jour-là.')
@@ -505,32 +547,65 @@ export async function getProject(actor: Actor, id: string) {
   return project
 }
 
-export type ProjectRow = Project & { open: number; done: number; next: { title: string; due: string | null } | null }
+export type Proposal = typeof proposals.$inferSelect
+export type ProjectRow = Project & { proposed: Proposal[]; open: number; done: number; next: { title: string; due: string | null } | null }
 
 export async function listProjects(actor: Actor): Promise<ProjectRow[]> {
-  const [rows, linked] = await Promise.all([
+  const [rows, linked, proposed] = await Promise.all([
     db.select().from(projects).where(visible(projects, actor)).orderBy(isNull(projects.due), asc(projects.due), asc(projects.createdAt)),
     db.select({ projectId: tasks.projectId, title: tasks.title, due: tasks.due, status: tasks.status }).from(tasks)
       .where(and(visible(tasks, actor), isNotNull(tasks.projectId), ne(tasks.status, 'skipped')))
       .orderBy(isNull(tasks.due), asc(tasks.due), asc(tasks.createdAt)),
+    db.select(getTableColumns(proposals)).from(proposals).innerJoin(projects, eq(proposals.projectId, projects.id)).where(visible(projects, actor))
+      .orderBy(isNull(proposals.due), asc(proposals.due), asc(proposals.createdAt)),
   ])
   return rows.map((p) => {
     const own = linked.filter((t) => t.projectId === p.id)
     const open = own.filter((t) => t.status === 'open')
-    return { ...p, open: open.length, done: own.length - open.length, next: open[0] ? { title: open[0].title, due: open[0].due } : null }
+    return { ...p, proposed: proposed.filter((s) => s.projectId === p.id), open: open.length, done: own.length - open.length, next: open[0] ? { title: open[0].title, due: open[0].due } : null }
   })
 }
 
-export async function createProject(actor: Actor, input: ProjectInput, steps: { title: string; due?: string | null }[] = []) {
+export async function createProject(actor: Actor, input: ProjectInput, steps: ProposedStep[] = [], source: string | null = null) {
   const id = newId()
   const { notes = '', due = null, status = 'active', ...rest } = input
   const own = { householdId: actor.householdId, ownerId: actor.memberId, scope: input.scope }
-  const project = db.insert(projects).values({ id, ...own, ...rest, notes, due, status })
-  if (!steps.length) await project
-  else await db.batch([project, db.insert(tasks).values(steps.map((s) => ({
-    id: newId(), ...own, title: s.title, due: s.due ?? null, projectId: id, assigneeId: input.scope === 'family' ? null : actor.memberId,
-  })))])
+  await db.insert(projects).values({ id, ...own, ...rest, notes, due, status, source })
+  if (steps.length) await proposeSteps(actor, id, steps)
   return id
+}
+
+export type ProposedStep = { title: string; due?: string | null; notes?: string }
+
+/**
+ * Propose des étapes, sans créer de tâche. Une liste envoyée après un nouveau message de la personne
+ * remplace la précédente ; sinon elle la complète. Les doublons sont ignorés.
+ */
+export async function proposeSteps(actor: Actor, projectId: string, steps: ProposedStep[]) {
+  await getProject(actor, projectId)
+  const [last] = await db.select({ at: max(requests.createdAt) }).from(requests).where(eq(requests.projectId, projectId))
+  if (last?.at) await db.delete(proposals).where(and(eq(proposals.projectId, projectId), lt(proposals.createdAt, last.at)))
+  const [waiting, existing] = await Promise.all([db.select().from(proposals).where(eq(proposals.projectId, projectId)), listTasks(actor, { projectId })])
+  const seen = new Set([...waiting, ...existing].map((s) => s.title.toLowerCase()))
+  const fresh = steps.filter((s) => !seen.has(s.title.toLowerCase()) && seen.add(s.title.toLowerCase()))
+  if (waiting.length + fresh.length > 100) throw new UserError('Trop d’étapes proposées : 100 au maximum.')
+  if (fresh.length) await db.insert(proposals).values(fresh.map((s) => ({ id: newId(), projectId, title: s.title, due: s.due ?? null, notes: s.notes ?? '' })))
+  return fresh.length
+}
+
+/** Les étapes choisies deviennent des tâches, les autres disparaissent. */
+export async function settleProposals(actor: Actor, projectId: string, shown: string[], accepted: string[]) {
+  const project = await getProject(actor, projectId)
+  const rows = await db.select().from(proposals).where(and(eq(proposals.projectId, projectId), inArray(proposals.id, shown)))
+  const chosen = rows.filter((s) => accepted.includes(s.id))
+  const clear = db.delete(proposals).where(and(eq(proposals.projectId, projectId), inArray(proposals.id, shown)))
+  if (!chosen.length) await clear
+  else await db.batch([clear, db.insert(tasks).values(chosen.map((s) => ({
+    // Même identifiant : une double validation ne crée pas deux tâches.
+    id: s.id, householdId: project.householdId, ownerId: project.ownerId, scope: project.scope, title: s.title, due: s.due, notes: s.notes,
+    projectId, assigneeId: project.scope === 'family' ? null : actor.memberId,
+  }))).onConflictDoNothing()])
+  return chosen.length
 }
 
 export async function updateProject(actor: Actor, id: string, input: Partial<ProjectInput>) {
@@ -542,6 +617,8 @@ export async function updateProject(actor: Actor, id: string, input: Partial<Pro
     ...(scope === project.scope ? [] : [
       db.update(tasks).set({ scope, ...(scope !== 'family' && { ownerId: project.ownerId, assigneeId: project.ownerId }) }).where(eq(tasks.projectId, id)),
     ]),
+    // Projet terminé, envie réalisée ; sauf surprise, tenue à part dans un projet privé.
+    ...(input.status === 'done' ? [db.update(wishes).set({ done: true }).where(and(eq(wishes.projectId, id), eq(wishes.scope, scope)))] : []),
   ])
 }
 
@@ -551,9 +628,64 @@ export async function deleteProject(actor: Actor, id: string) {
     // Un préparatif d'événement survit au projet, sinon il serait recréé.
     db.update(tasks).set({ projectId: null }).where(and(eq(tasks.projectId, id), isNotNull(tasks.eventId))),
     db.delete(tasks).where(eq(tasks.projectId, id)),
+    db.delete(proposals).where(eq(proposals.projectId, id)),
+    db.update(wishes).set({ projectId: null }).where(eq(wishes.projectId, id)),
+    db.update(requests).set({ projectId: null }).where(eq(requests.projectId, id)),
     db.delete(projects).where(eq(projects.id, id)),
   ])
 }
+
+/* ---------- Repas et projets tirés de l'agenda ---------- */
+
+export const mealInput = z.object({ date, slot: z.enum(MEAL_SLOTS).describe('lunch = midi, dinner = soir'), title: text(200).describe('Vide pour retirer le repas') })
+const SLOT_LABEL = { lunch: 'midi', dinner: 'soir' }
+
+export const listMeals = (actor: Actor, from: string, to: string) =>
+  db.select().from(meals).where(and(eq(meals.householdId, actor.householdId), gte(meals.day, from), lte(meals.day, to))).orderBy(asc(meals.day), desc(meals.slot))
+
+async function projectFrom(actor: Actor, source: string) {
+  const [project] = await db.select().from(projects).where(and(eq(projects.source, source), visible(projects, actor)))
+  return project ?? null
+}
+
+/** Enregistre des repas ; chaque semaine touchée a son projet « Courses », créé ou remis à jour. */
+export async function planMeals(actor: Actor, input: z.infer<typeof mealInput>[]) {
+  const weeks = [...new Set(input.map((m) => startOfWeek(m.date)))]
+  const before = new Map(await Promise.all(weeks.map(async (w) => [w, JSON.stringify(await listMeals(actor, w, addDays(w, 6)))] as const)))
+  for (const { date: day, slot, title } of input) {
+    const key = { householdId: actor.householdId, day, slot }
+    if (title) await db.insert(meals).values({ ...key, title }).onConflictDoUpdate({ target: [meals.householdId, meals.day, meals.slot], set: { title } })
+    else await db.delete(meals).where(and(eq(meals.householdId, actor.householdId), eq(meals.day, day), eq(meals.slot, slot)))
+  }
+  const shopping: { projectId: string; week: string; changed: boolean }[] = []
+  for (const week of weeks) {
+    const rows = await listMeals(actor, week, addDays(week, 6))
+    const known = await projectFrom(actor, `repas:${week}`)
+    if (!rows.length && !known) continue
+    const notes = `Repas prévus :\n${rows.map((m) => `${capitalize(format(m.day, 'short'))} ${SLOT_LABEL[m.slot]} : ${m.title}`).join('\n') || 'aucun'}`
+    const changed = JSON.stringify(rows) !== before.get(week)
+    const now = today(actor)
+    if (known && changed) await updateProject(actor, known.id, { notes, ...(known.status !== 'active' && { status: 'active' }) })
+    const projectId = known?.id ?? await createProject(actor, { title: `Courses, semaine du ${format(week, 'day')}`, scope: 'family', due: week > now ? week : now, notes }, [], `repas:${week}`)
+    shopping.push({ projectId, week, changed: changed || !known })
+  }
+  return shopping
+}
+
+/** Un rendez-vous ou un moment de routine qui demande de la préparation devient un projet. */
+export async function launchEvent(actor: Actor, id: string): Promise<{ projectId: string; created: boolean }> {
+  const event = await getEvent(actor, id)
+  const known = await projectFrom(actor, `evenement:${id}`)
+  if (known) return { projectId: known.id, created: false }
+  const { members: people } = await getHousehold(actor)
+  const notes = [
+    event.recurrence ? 'Moment régulier de la routine.' : `Le ${format(event.startDate, 'long')}${event.endDate !== event.startDate ? ` au ${format(event.endDate, 'long')}` : ''}.`,
+    event.location && `Lieu : ${event.location}`, `Avec : ${people.filter((m) => event.memberIds.includes(m.id)).map((m) => m.name).join(', ')}`, event.notes,
+  ].filter(Boolean).join('\n').slice(0, 4000)
+  return { projectId: await createProject(actor, { title: event.title, scope: event.scope, due: event.recurrence ? null : event.startDate, notes }, [], `evenement:${id}`), created: true }
+}
+
+export const eventProject = (actor: Actor, id: string) => projectFrom(actor, `evenement:${id}`)
 
 /* ---------- Wishlist ---------- */
 
@@ -562,8 +694,12 @@ const veil = (actor: Actor, wish: Wish): Wish =>
   (wish.forMemberId === actor.memberId && wish.takenById !== actor.memberId ? { ...wish, takenById: null } : wish)
 
 export async function listWishes(actor: Actor): Promise<Wish[]> {
-  const rows = await db.select().from(wishes).where(visible(wishes, actor)).orderBy(asc(wishes.done), desc(wishes.createdAt))
-  return rows.map((w) => veil(actor, w))
+  const [rows, own] = await Promise.all([
+    db.select().from(wishes).where(visible(wishes, actor)).orderBy(asc(wishes.done), desc(wishes.createdAt)),
+    db.select({ id: projects.id }).from(projects).where(visible(projects, actor)),
+  ])
+  // Un projet privé, une surprise par exemple, ne se devine pas depuis la wishlist.
+  return rows.map((w) => ({ ...veil(actor, w), projectId: own.some((p) => p.id === w.projectId) ? w.projectId : null }))
 }
 
 async function getWish(actor: Actor, id: string) {
@@ -592,6 +728,27 @@ export async function takeWish(actor: Actor, id: string, take: boolean) {
   if (wish.forMemberId === actor.memberId) throw new UserError('Cette envie est pour toi.')
   if (wish.takenById && wish.takenById !== actor.memberId) throw new UserError('Quelqu’un d’autre s’en occupe déjà.')
   await db.update(wishes).set({ takenById: take ? actor.memberId : null }).where(eq(wishes.id, id))
+}
+
+/** C'est décidé : l'envie devient un projet. Pour un autre adulte, le projet reste privé afin de garder la surprise. */
+export async function launchWish(actor: Actor, id: string): Promise<{ projectId: string; created: boolean }> {
+  const wish = await getWish(actor, id)
+  const mine = wish.forMemberId === actor.memberId
+  if (!mine && wish.takenById && wish.takenById !== actor.memberId) throw new UserError('Quelqu’un d’autre s’en occupe déjà.')
+  if (wish.projectId) {
+    const known = await getProject(actor, wish.projectId).catch(() => null)
+    if (known) return { projectId: known.id, created: false }
+  }
+  const { members: people } = await getHousehold(actor)
+  const target = people.find((m) => m.id === wish.forMemberId)
+  const secret = !mine && target?.kind === 'adult'
+  const notes = [target && `Pour ${target.name}${secret ? ', c’est une surprise' : ''}.`, wish.price && `Prix : ${wish.price}`, wish.url, wish.notes].filter(Boolean).join('\n')
+  const projectId = await createProject(actor, { title: wish.title, scope: secret ? 'personal' : wish.scope, notes })
+  // Si quelqu'un prépare déjà ce cadeau en secret, son projet reste relié et rien ne le trahit.
+  if (!(mine && wish.takenById && wish.takenById !== actor.memberId)) {
+    await db.update(wishes).set({ projectId, ...(!mine && { takenById: actor.memberId }) }).where(eq(wishes.id, id))
+  }
+  return { projectId, created: true }
 }
 
 export async function deleteWish(actor: Actor, id: string) {
@@ -695,14 +852,14 @@ export async function deleteIdea(actor: Actor, ritualId: string, id: string) {
 }
 
 /** Pose un rituel au calendrier avec sa liste de préparatifs. */
-export async function planRitual(actor: Actor, ritualId: string, input: { title: string; location?: string; notes?: string; startDate: string; endDate: string }) {
+export async function planRitual(actor: Actor, ritualId: string, input: { title: string; location?: string; notes?: string; startDate: string; endDate: string }, withTemplate = true) {
   const ritual = await getRitual(actor, ritualId)
   const { members: people } = await getHousehold(actor)
   const participants = ritual.scope === 'family' ? people : people.filter((m) => m.id === actor.memberId)
   const evening = ritual.slot === 'evening' ? { startTime: '19:30', endTime: '22:30' } : {}
   const options = await templateOptions(actor, childAges(participants, today(actor)))
   return createEvent(actor, { ...input, ...evening, scope: ritual.scope, memberIds: participants.map((m) => m.id) }, {
-    ritualId, steps: options.find((o) => o.key === ritual.template)?.steps,
+    ritualId, steps: withTemplate ? options.find((o) => o.key === ritual.template)?.steps : undefined,
   })
 }
 

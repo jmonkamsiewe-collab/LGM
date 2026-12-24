@@ -9,7 +9,7 @@ const MAIN = [
   ['/projets', 'Projets', 'project'], ['/assistant', 'Assistant', 'assistant'],
 ] as const
 /** Sur téléphone, regroupés dans la page « Plus » : la barre n'a que six places. */
-const MORE = [['/wishlist', 'Wishlist', 'wish'], ['/rituels', 'Rituels', 'ritual'], ['/famille', 'Foyer', 'family']] as const
+const MORE = [['/repas', 'Repas', 'meal'], ['/wishlist', 'Wishlist', 'wish'], ['/rituels', 'Rituels', 'ritual'], ['/rythme', 'Mon rythme', 'today'], ['/famille', 'Foyer', 'family']] as const
 
 export function Nav() {
   const path = usePathname()

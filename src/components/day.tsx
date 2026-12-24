@@ -52,6 +52,7 @@ export function Timeline({ rows, people, day, today, toPlace }: { rows: Row[]; p
     <ol className="day">
       {rows.map((r) => {
         if (r.kind === 'now') return <li key="now" className="now-line">{formatTime(r.from)}</li>
+        if (r.kind === 'break') return <li key="pause" className="slot free"><time>{formatTime(r.from)}</time><span className="muted">Pause jusqu’à {formatTime(r.to)}</span></li>
         if (r.kind === 'free') return <li key={`libre-${r.from}`} className="slot free"><time>{formatTime(r.from)}</time><Gap from={r.from} to={r.to} day={day} choices={toPlace} /></li>
         return (
           <li key={r.kind + (r.kind === 'event' ? r.item.event.id : r.item.id)} className="slot"><time>{formatTime(r.from)}</time>
