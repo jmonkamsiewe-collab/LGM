@@ -1,3 +1,4 @@
+import { siteUrl } from './site'
 import { and, desc, eq, gt } from 'drizzle-orm'
 import { db, oauthClients, oauthCodes, oauthGrants } from '@/db'
 import { newId, randomToken, sha256 } from './crypto'
@@ -16,7 +17,8 @@ export class OAuthError extends Error {
 }
 
 export function baseUrl(request: Request | Headers) {
-  if (process.env.APP_URL) return process.env.APP_URL.replace(/\/+$/, '')
+  const site = siteUrl()
+  if (site) return site
   const headers = request instanceof Request ? request.headers : request
   const host = headers.get('x-forwarded-host') ?? headers.get('host') ?? 'localhost:3000'
   const local = /^(localhost|127\.0\.0\.1)(:|$)/.test(host)

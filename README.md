@@ -33,12 +33,14 @@ Puis ouvrir http://localhost:3000. Les données sont dans `data/maisonnee.db`.
 
 ## Mettre en ligne
 
-Il faut une adresse HTTPS publique pour utiliser l’app sur téléphone et relier un assistant. Exemple avec Vercel et une base Turso :
+Il faut une adresse HTTPS publique pour utiliser l’app sur téléphone et relier un assistant. Avec Vercel et une base Turso :
 
-1. Créer une base Turso, noter son adresse et un jeton.
-2. Importer ce dépôt dans Vercel.
-3. Renseigner `DATABASE_URL`, `DATABASE_AUTH_TOKEN`, `APP_URL` (l’adresse finale), `CRON_SECRET` (rappels) et `SIGNUP_CODE` (voir `.env.example`).
-4. Déployer. Les migrations s’appliquent pendant le build.
+1. Dans Vercel, importer ce dépôt. Sur l’écran d’import, ajouter la variable `CRON_SECRET` (16 caractères ou plus, au hasard) puis déployer. Ce premier déploiement échoue : la base n’existe pas encore.
+2. Dans le projet, onglet Storage, créer une base Turso et la relier au projet. Ses variables sont ajoutées automatiquement.
+3. Relancer le déploiement. Les tables se créent pendant le build.
+4. Ouvrir l’app et créer le foyer tout de suite : seul le premier foyer s’inscrit librement, ensuite il faut une invitation (ou `SIGNUP_CODE`, voir `.env.example`).
+
+Vercel publie la branche `main`.
 
 Sur un serveur avec disque persistant, `npm run build` puis `npm start` suffisent, sans Turso.
 

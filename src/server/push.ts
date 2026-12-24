@@ -4,6 +4,7 @@ import { db, pushDevices, sentReminders, sessions, settings, users } from '@/db'
 import { addDays, nowIn } from '@/lib/dates'
 import { dueNotices, type Prefs } from '@/lib/reminders'
 import { actorFor } from './actor'
+import { siteUrl } from './site'
 import { getHousehold, listOccurrences, listRituals, listTasks, UserError, type Actor } from './service'
 
 type Session = { tokenHash: string; userId: string }
@@ -57,7 +58,8 @@ export type Send = typeof sendNotification
 /** Envoie à tous les appareils de la personne ; renvoie le nombre d'envois acceptés. */
 export async function notify(userId: string, message: Message, send: Send = sendNotification) {
   const [keys, rows] = await Promise.all([vapidKeys(), devicesOf(userId)])
-  const subject = process.env.APP_URL?.startsWith('https://') ? process.env.APP_URL : 'mailto:rappels@example.com'
+  const site = siteUrl()
+  const subject = site?.startsWith('https://') ? site : 'mailto:rappels@example.com'
   const results = await Promise.all(rows.map(async ({ device }) => {
     try {
       await send({ endpoint: device.endpoint, keys: { p256dh: device.p256dh, auth: device.auth } }, JSON.stringify(message), {

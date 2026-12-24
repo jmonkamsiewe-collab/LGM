@@ -97,7 +97,9 @@ export async function signUp(input: { name: string; email: string; password: str
       if (!invite) throw new UserError('Cette invitation a expiré ou a déjà servi. Demande un nouveau lien.')
       householdId = invite.householdId
     } else {
-      if (process.env.SIGNUP_CODE && input.code !== process.env.SIGNUP_CODE) throw new UserError('Code d’inscription incorrect.')
+      // Sans code défini, seul le premier foyer s'inscrit librement : ensuite, il faut une invitation.
+      if (process.env.SIGNUP_CODE ? input.code !== process.env.SIGNUP_CODE : (await tx.select({ id: households.id }).from(households).limit(1)).length)
+        throw new UserError(process.env.SIGNUP_CODE ? 'Code d’inscription incorrect.' : 'Les inscriptions sont fermées. Demande un lien d’invitation à ton foyer.')
       householdId = newId()
       await tx.insert(households).values({ id: householdId, name: input.household || `Chez ${input.name}`, timezone: input.timezone })
     }
