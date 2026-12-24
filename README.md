@@ -19,7 +19,7 @@ L’organisateur du foyer : agenda, tâches, préparatifs et rituels, partagés 
 
 Anthropic [n’autorise pas](https://code.claude.com/docs/en/legal-and-compliance) une app tierce à utiliser l’abonnement Claude de ses utilisateurs. Maisonnée fait donc l’inverse : elle expose un serveur MCP (`/mcp`, OAuth 2.1 avec PKCE) que chacun ajoute à son assistant. La conversation a lieu dans l’assistant, avec l’abonnement de la personne, et le résultat s’écrit dans l’app.
 
-Dans l’autre sens, la page Assistant garde les demandes écrites dans l’app. ChatGPT peut s’y abonner avec [MCP Events](https://developers.openai.com/plugins/build/mcp-events) : il est prévenu par un appel signé, agit avec les outils et répond avec `answer_request`. Ce protocole est récent et sa disponibilité dépend de la formule. Sans abonnement, un bouton ouvre l’assistant pour traiter les demandes en attente.
+Dans l’autre sens, la page Assistant garde les demandes écrites dans l’app. ChatGPT peut s’y abonner avec [MCP Events](https://developers.openai.com/plugins/build/mcp-events) : il est prévenu par un appel signé, agit avec les outils et répond avec `answer_request`. Vérifié avec Dot, dans ChatGPT Plus ; une discussion ordinaire n’a pas pu s’abonner. Sans abonnement, un bouton ouvre l’assistant pour traiter les demandes en attente.
 
 L’assistant a exactement les droits de la personne connectée. L’accès se coupe depuis la page Assistant.
 

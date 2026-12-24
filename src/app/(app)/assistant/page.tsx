@@ -14,6 +14,8 @@ export const metadata: Metadata = { title: 'Assistant' }
 const WATCH = 'Abonne-toi à l’événement request.created de Maisonnée (MCP Events), pour être prévenu dès que j’écris. Ne crée pas de vérification programmée, par exemple toutes les heures : si tu ne peux pas t’abonner à cet événement, dis-le-moi. À chaque nouvelle demande, lis-la avec list_requests, traite-la avec les outils de Maisonnée, puis réponds avec answer_request. Je t’autorise à le faire sans me redemander, sauf pour supprimer. Commence par les demandes déjà en attente.'
 const NUDGE = 'Traite maintenant mes demandes en attente dans Maisonnée, sans créer de tâche programmée.'
 
+const isOld = (ms: number) => Date.now() - ms > 10 * 60_000
+
 const ASKS = [
   ['Faire le point du matin', 'Fais-moi le point de la journée : ce qui est prévu, ce que je dois faire en priorité, et ce qu’il faut anticiper cette semaine.'],
   ['Préparer ma semaine', 'Prépare ma semaine : repère les journées trop chargées, les conflits et les tâches sans date, puis propose-moi un plan. Applique-le quand je l’ai validé.'],
@@ -27,6 +29,8 @@ export default async function AssistantPage() {
   const url = `${baseUrl(head)}/mcp`
   const connected = grants.length > 0
   const waiting = requests.some((r) => r.answer === null)
+  // Demande déjà transmise : inutile de proposer de la traiter à la main, sauf si la réponse tarde.
+  const stuck = requests.some((r) => r.answer === null && (!r.deliveredAt || isOld(r.deliveredAt)))
   const thread = requests.slice(-10)
   const day = (ms: number) => new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium', timeZone: actor.timezone }).format(ms)
   return (
@@ -50,7 +54,7 @@ export default async function AssistantPage() {
           </ul>
         )}
         {waiting && <AutoRefresh />}
-        {waiting && connected && (
+        {stuck && connected && (
           <p className="row">
             <a className="button" href={`https://chatgpt.com/?q=${encodeURIComponent(NUDGE)}`} target="_blank" rel="noreferrer">Traiter dans ChatGPT</a>
             <a className="button" href={`https://claude.ai/new?q=${encodeURIComponent(NUDGE)}`} target="_blank" rel="noreferrer">Traiter dans Claude</a>
@@ -65,16 +69,15 @@ export default async function AssistantPage() {
       {connected && (
         <details className="panel" open={!watcher}>
           <summary>{watcher ? `${watcher} reçoit tes demandes automatiquement` : 'Recevoir les réponses automatiquement'}</summary>
-          <p>À faire une seule fois, dans ChatGPT sur ordinateur (chatgpt.com) :</p>
+          <p>À faire une seule fois, sur chatgpt.com :</p>
           <ol>
-            <li>Dans les réglages, ouvre le connecteur Maisonnée et actualise-le, pour qu’il découvre les demandes.</li>
-            <li>Appuie sur ce bouton, vérifie que Maisonnée est activée dans la discussion, puis envoie le message déjà écrit.</li>
+            <li>Dans les réglages, ouvre le connecteur Maisonnée et actualise-le.</li>
+            <li>Ouvre « Dot » dans le menu de gauche. Une discussion ordinaire ne suffit pas.</li>
+            <li>Envoie-lui ce message :</li>
           </ol>
-          <p><a className="button primary" href={`https://chatgpt.com/?q=${encodeURIComponent(WATCH)}`} target="_blank" rel="noreferrer">Activer dans ChatGPT</a></p>
-          <p className="muted">Si le message n’apparaît pas, copie-le ici :</p>
           <Copyable text={WATCH} />
-          <p className="muted">L’activation a réussi quand le titre de ce bloc devient « … reçoit tes demandes automatiquement ». Supprime alors toute vérification programmée créée avant dans ChatGPT, pour que tes demandes ne soient pas traitées deux fois.</p>
-          <p className="muted">Garde cette discussion : c’est elle qui traite tes demandes. Selon ta formule, ChatGPT peut ne pas proposer cette surveillance ou te demander de valider une action. Avec Claude, crée plutôt une tâche planifiée avec la consigne « Traite mes demandes en attente dans Maisonnée. »</p>
+          <p><a className="button" href="https://chatgpt.com/" target="_blank" rel="noreferrer">Ouvrir ChatGPT</a></p>
+          <p className="muted">C’est activé quand le titre de ce bloc devient « … reçoit tes demandes automatiquement ». Si Dot n’apparaît pas, ta formule ne le propose peut-être pas. Avec Claude, crée plutôt une tâche planifiée avec la consigne « Traite mes demandes en attente dans Maisonnée. »</p>
         </details>
       )}
 
