@@ -1,0 +1,36 @@
+{
+  "name": "maisonnee",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "npm run db:migrate && next dev",
+    "build": "npm run db:migrate && next build",
+    "start": "npm run db:migrate && next start",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "tsx scripts/migrate.ts",
+    "reset-password": "tsx scripts/reset-password.ts",
+    "typecheck": "next typegen && tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@fontsource-variable/bricolage-grotesque": "^5.3.2",
+    "@fontsource-variable/instrument-sans": "^5.3.1",
+    "@libsql/client": "^0.18.0",
+    "@modelcontextprotocol/server": "^2.6.0",
+    "drizzle-orm": "^0.45.4",
+    "next": "^16.5.3",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tsx": "^4.23.16",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "drizzle-kit": "^0.31.11",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  }
+}

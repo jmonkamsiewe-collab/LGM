@@ -1,0 +1,457 @@
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lte, ne, or, type SQL } from 'drizzle-orm'
+import { z } from 'zod'
+import { db, events, facts, households, members, prepSteps, rituals, SCOPES, suggestions, tasks, type Scope } from '@/db'
+import { addDays, diffDays, isDate, nowIn } from '@/lib/dates'
+import { dueDate, templateSteps } from '@/lib/prep'
+import { occurrences } from '@/lib/recurrence'
+import { candidates, periods } from '@/lib/rituals'
+import { newId } from './crypto'
+
+/** Personne au nom de qui on agit, depuis l'écran ou depuis son assistant. */
+export type Actor = { userId: string; memberId: string; householdId: string; timezone: string; name: string }
+export type Event = typeof events.$inferSelect
+export type Task = typeof tasks.$inferSelect
+export type Member = typeof members.$inferSelect
+export type Ritual = typeof rituals.$inferSelect
+export type Occurrence = { event: Event; date: string; endDate: string }
+
+/** Erreur dont le message peut être montré tel quel. */
+export class UserError extends Error {}
+
+const PREP_HORIZON = 14
+export const today = (actor: Actor) => nowIn(actor.timezone).date
+
+type Owned = typeof events | typeof tasks | typeof rituals | typeof facts
+/** Règle de confidentialité unique : le familial est partagé, le reste n'appartient qu'à son propriétaire. */
+const visible = (table: Owned, actor: Actor): SQL =>
+  and(eq(table.householdId, actor.householdId), or(eq(table.scope, 'family'), eq(table.ownerId, actor.memberId)))!
+
+/* ---------- Saisies ---------- */
+
+const text = (max: number) => z.string().trim().max(max, `${max} caractères maximum`)
+const title = text(200).min(1, 'Donne un titre')
+const date = z.string().refine(isDate, 'Date attendue au format AAAA-MM-JJ')
+const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Heure attendue au format HH:MM')
+const scope = z.enum(SCOPES).describe('family = partagé avec le foyer ; personal ou work = visible par soi seul')
+
+export const recurrenceInput = z.object({
+  freq: z.enum(['daily', 'weekly', 'monthly', 'yearly']),
+  interval: z.number().int().min(1).max(52).default(1),
+  byWeekday: z.array(z.number().int().min(1).max(7)).max(7).optional().describe('1 = lundi … 7 = dimanche, si weekly'),
+  until: date.optional(),
+})
+
+export const eventInput = z.object({
+  title,
+  scope,
+  startDate: date,
+  startTime: time.nullish().describe('Absent = journée entière'),
+  endDate: date.nullish().describe('Par défaut : startDate'),
+  endTime: time.nullish(),
+  location: text(300).optional(),
+  notes: text(4000).optional(),
+  memberIds: z.array(z.string()).max(30).optional().describe('Participants ; par défaut soi-même'),
+  recurrence: recurrenceInput.nullish(),
+})
+export type EventInput = z.infer<typeof eventInput>
+
+export const stepInput = z.object({
+  title,
+  daysBefore: z.number().int().min(-60).max(365).describe('Jours avant l’événement ; négatif = après'),
+  assigneeId: z.string().nullish(),
+})
+export type StepInput = z.infer<typeof stepInput>
+
+export const taskInput = z.object({
+  title,
+  scope,
+  due: date.nullish(),
+  assigneeId: z.string().nullish(),
+  notes: text(4000).optional(),
+})
+export type TaskInput = z.infer<typeof taskInput>
+
+export const ritualInput = z.object({
+  title,
+  scope,
+  slot: z.enum(['weekend', 'day', 'evening']),
+  unit: z.enum(['week', 'month', 'quarter']),
+  count: z.number().int().min(1).max(7),
+  preferences: text(2000).optional().describe('Budget, distance, envies, contraintes'),
+  template: text(40).optional(),
+})
+export type RitualInput = z.infer<typeof ritualInput>
+
+export const ideaInput = z.object({ title, place: text(200).optional(), why: text(500).optional(), budget: text(80).optional() })
+export type IdeaInput = z.infer<typeof ideaInput>
+
+export const memberInput = z.object({
+  name: text(60).min(1, 'Donne un prénom'),
+  color: z.string().regex(/^#[0-9a-f]{6}$/i),
+  birthYear: z.number().int().min(1900).max(2100).nullable(),
+})
+
+/* ---------- Foyer ---------- */
+
+export async function getHousehold(actor: Actor) {
+  const [[household], people] = await Promise.all([
+    db.select().from(households).where(eq(households.id, actor.householdId)),
+    db.select().from(members).where(eq(members.householdId, actor.householdId)).orderBy(asc(members.createdAt)),
+  ])
+  return { household, members: people }
+}
+
+async function checkMembers(actor: Actor, ids: (string | null | undefined)[]) {
+  const wanted = [...new Set(ids.filter((id): id is string => !!id))]
+  if (!wanted.length) return
+  const found = await db.select({ id: members.id }).from(members)
+    .where(and(eq(members.householdId, actor.householdId), inArray(members.id, wanted)))
+  if (found.length !== wanted.length) throw new UserError('Cette personne ne fait pas partie du foyer.')
+}
+
+export async function updateHousehold(actor: Actor, input: { name: string; homeCity: string; timezone: string }) {
+  await db.update(households).set(input).where(eq(households.id, actor.householdId))
+}
+
+export async function addChild(actor: Actor, input: z.infer<typeof memberInput>) {
+  await db.insert(members).values({ id: newId(), householdId: actor.householdId, kind: 'child', ...input })
+}
+
+export async function updateMember(actor: Actor, id: string, input: z.infer<typeof memberInput>) {
+  await checkMembers(actor, [id])
+  await db.update(members).set(input).where(eq(members.id, id))
+}
+
+export const listFacts = (actor: Actor) => db.select().from(facts).where(visible(facts, actor)).orderBy(asc(facts.createdAt))
+
+export async function addFact(actor: Actor, input: { text: string; scope: Scope }) {
+  const id = newId()
+  await db.insert(facts).values({ id, householdId: actor.householdId, ownerId: actor.memberId, ...input })
+  return id
+}
+
+export const deleteFact = (actor: Actor, id: string) => db.delete(facts).where(and(eq(facts.id, id), visible(facts, actor)))
+
+/* ---------- Événements ---------- */
+
+export async function listOccurrences(actor: Actor, from: string, to: string): Promise<Occurrence[]> {
+  const rows = await db.select().from(events).where(and(
+    visible(events, actor),
+    lte(events.startDate, to),
+    or(isNotNull(events.recurrence), gte(events.endDate, from)),
+  ))
+  return expand(rows, from, to)
+}
+
+function expand(rows: Event[], from: string, to: string) {
+  return rows
+    .flatMap((event) => occurrences(event, from, to).map((d) => ({ event, date: d, endDate: addDays(d, diffDays(event.startDate, event.endDate)) })))
+    .sort((a, b) => a.date.localeCompare(b.date) || (a.event.startTime ?? '').localeCompare(b.event.startTime ?? ''))
+}
+
+export async function getEvent(actor: Actor, id: string) {
+  const [event] = await db.select().from(events).where(and(eq(events.id, id), visible(events, actor)))
+  if (!event) throw new UserError('Événement introuvable.')
+  return event
+}
+
+function normalize(input: EventInput) {
+  const endDate = input.endDate ?? input.startDate
+  const startTime = input.startTime ?? null
+  const endTime = startTime ? input.endTime ?? null : null
+  if (endDate < input.startDate) throw new UserError('La fin est avant le début.')
+  if (diffDays(input.startDate, endDate) > 365) throw new UserError('Un événement dure un an au maximum.')
+  if (endTime && endDate === input.startDate && endTime < startTime!) throw new UserError('L’heure de fin est avant l’heure de début.')
+  return {
+    title: input.title, scope: input.scope, startDate: input.startDate, startTime, endDate, endTime,
+    location: input.location ?? '', notes: input.notes ?? '', recurrence: input.recurrence ?? null,
+  }
+}
+
+export async function createEvent(actor: Actor, input: EventInput, options: { ritualId?: string; steps?: StepInput[] } = {}) {
+  const memberIds = input.memberIds?.length ? input.memberIds : [actor.memberId]
+  await checkMembers(actor, memberIds)
+  const id = newId()
+  await db.insert(events).values({
+    id, householdId: actor.householdId, ownerId: actor.memberId, memberIds, ritualId: options.ritualId ?? null, ...normalize(input),
+  })
+  if (options.steps?.length) await addSteps(actor, id, options.steps)
+  return id
+}
+
+export async function updateEvent(actor: Actor, id: string, input: EventInput) {
+  const before = await getEvent(actor, id)
+  const next = normalize(input)
+  if (next.scope !== 'family' && before.ownerId !== actor.memberId) {
+    throw new UserError('Seule la personne qui a créé l’événement peut le rendre privé.')
+  }
+  const memberIds = input.memberIds?.length ? input.memberIds : before.memberIds
+  await checkMembers(actor, memberIds)
+  await db.update(events).set({ ...next, memberIds }).where(eq(events.id, id))
+  if (next.scope !== before.scope) {
+    await db.update(tasks).set({ scope: next.scope, ownerId: before.ownerId, ...(next.scope !== 'family' && { assigneeId: before.ownerId }) })
+      .where(eq(tasks.eventId, id))
+  }
+  const moved = before.startDate !== next.startDate || JSON.stringify(before.recurrence) !== JSON.stringify(next.recurrence)
+  if (moved) {
+    // Les préparatifs encore à faire sont recalculés à partir de la nouvelle date.
+    await db.delete(tasks).where(and(eq(tasks.eventId, id), eq(tasks.status, 'open'), isNotNull(tasks.prepStepId)))
+    await syncPrep(actor)
+  }
+}
+
+export async function skipOccurrence(actor: Actor, id: string, day: string) {
+  const event = await getEvent(actor, id)
+  if (!event.recurrence) throw new UserError('Cet événement ne se répète pas.')
+  await db.update(events).set({ exdates: [...new Set([...event.exdates, day])] }).where(eq(events.id, id))
+  await db.delete(tasks).where(and(eq(tasks.eventId, id), eq(tasks.occurrence, day), eq(tasks.status, 'open')))
+}
+
+export async function deleteEvent(actor: Actor, id: string) {
+  await getEvent(actor, id)
+  await db.batch([
+    db.delete(tasks).where(eq(tasks.eventId, id)),
+    db.delete(prepSteps).where(eq(prepSteps.eventId, id)),
+    db.delete(events).where(eq(events.id, id)),
+  ])
+}
+
+/* ---------- Préparatifs ---------- */
+
+export async function listSteps(actor: Actor, eventId: string) {
+  await getEvent(actor, eventId)
+  return db.select().from(prepSteps).where(eq(prepSteps.eventId, eventId)).orderBy(desc(prepSteps.daysBefore))
+}
+
+export async function addSteps(actor: Actor, eventId: string, steps: StepInput[]) {
+  const event = await getEvent(actor, eventId)
+  await checkMembers(actor, steps.map((s) => s.assigneeId))
+  const known = new Set((await listSteps(actor, eventId)).map((s) => s.title.toLowerCase()))
+  const fresh = steps.filter((s) => !known.has(s.title.toLowerCase()) && known.add(s.title.toLowerCase()))
+  if (fresh.length) {
+    await db.insert(prepSteps).values(fresh.map((s) => ({
+      id: newId(), eventId, title: s.title, daysBefore: s.daysBefore,
+      assigneeId: event.scope === 'family' ? s.assigneeId ?? null : event.ownerId,
+    })))
+    await syncPrep(actor)
+  }
+  return fresh.length
+}
+
+export async function removeStep(actor: Actor, stepId: string) {
+  const [step] = await db.select().from(prepSteps).where(eq(prepSteps.id, stepId))
+  if (!step) return
+  await getEvent(actor, step.eventId)
+  await db.batch([
+    db.delete(tasks).where(and(eq(tasks.prepStepId, stepId), eq(tasks.status, 'open'))),
+    db.update(tasks).set({ prepStepId: null }).where(eq(tasks.prepStepId, stepId)),
+    db.delete(prepSteps).where(eq(prepSteps.id, stepId)),
+  ])
+}
+
+/**
+ * Transforme les étapes de préparation en tâches datées, sans doublon.
+ * Ponctuel : toutes les étapes d'un coup. Récurrent : au fil de l'eau, deux semaines à l'avance.
+ */
+export async function syncPrep(actor: Actor) {
+  const now = today(actor)
+  const rows = await db.select({ step: prepSteps, event: events }).from(prepSteps)
+    .innerJoin(events, eq(prepSteps.eventId, events.id)).where(visible(events, actor))
+  if (!rows.length) return
+
+  const longest = new Map<string, number>()
+  for (const { step } of rows) longest.set(step.eventId, Math.max(longest.get(step.eventId) ?? 0, step.daysBefore))
+
+  const fresh: (typeof tasks.$inferInsert)[] = []
+  const over: string[] = []
+  for (const { step, event } of rows) {
+    const max = longest.get(event.id)!
+    const dates = event.recurrence
+      ? occurrences(event, now, addDays(now, PREP_HORIZON + max)).filter((d) => d >= now)
+      : event.startDate >= now ? [event.startDate] : []
+    if (!event.recurrence && event.endDate < now && step.daysBefore >= 0) over.push(step.id)
+    for (const day of dates) {
+      const due = dueDate(day, step.daysBefore, now, max)
+      if (event.recurrence && due > addDays(now, PREP_HORIZON)) continue
+      fresh.push({
+        id: newId(), householdId: event.householdId, ownerId: event.ownerId, scope: event.scope, title: step.title,
+        due, assigneeId: step.assigneeId, eventId: event.id, prepStepId: step.id, occurrence: event.recurrence ? day : 'once',
+      })
+    }
+  }
+  if (fresh.length) await db.insert(tasks).values(fresh).onConflictDoNothing()
+  // Un préparatif oublié n'a plus de sens une fois l'événement passé.
+  if (over.length) await db.update(tasks).set({ status: 'skipped' }).where(and(inArray(tasks.prepStepId, over), eq(tasks.status, 'open')))
+  await db.update(tasks).set({ status: 'skipped' }).where(and(
+    visible(tasks, actor), eq(tasks.status, 'open'), isNotNull(tasks.prepStepId),
+    ne(tasks.occurrence, 'once'), lte(tasks.occurrence, addDays(now, -1)), lte(tasks.due, addDays(now, -1)),
+  ))
+}
+
+/* ---------- Tâches ---------- */
+
+export type TaskRow = Task & { eventTitle: string | null; eventDate: string | null }
+
+export async function listTasks(actor: Actor, filter: { status?: 'open' | 'done'; eventId?: string; from?: string; to?: string } = {}): Promise<TaskRow[]> {
+  await syncPrep(actor)
+  const rows = await db.select({ task: tasks, eventTitle: events.title, eventDate: events.startDate }).from(tasks)
+    .leftJoin(events, eq(tasks.eventId, events.id))
+    .where(and(
+      visible(tasks, actor),
+      filter.status ? eq(tasks.status, filter.status) : ne(tasks.status, 'skipped'),
+      filter.eventId ? eq(tasks.eventId, filter.eventId) : undefined,
+      filter.from ? gte(tasks.due, filter.from) : undefined,
+      filter.to ? lte(tasks.due, filter.to) : undefined,
+    ))
+    .orderBy(isNull(tasks.due), asc(tasks.due), asc(tasks.createdAt))
+  return rows.map(({ task, eventTitle, eventDate }) => ({
+    ...task, eventTitle, eventDate: task.occurrence && task.occurrence !== 'once' ? task.occurrence : eventDate,
+  }))
+}
+
+export async function getTask(actor: Actor, id: string) {
+  const [task] = await db.select().from(tasks).where(and(eq(tasks.id, id), visible(tasks, actor)))
+  if (!task) throw new UserError('Tâche introuvable.')
+  return task
+}
+
+export async function createTask(actor: Actor, input: TaskInput) {
+  await checkMembers(actor, [input.assigneeId])
+  const id = newId()
+  await db.insert(tasks).values({
+    id, householdId: actor.householdId, ownerId: actor.memberId, scope: input.scope, title: input.title,
+    due: input.due ?? null, notes: input.notes ?? '',
+    assigneeId: input.scope === 'family' ? input.assigneeId ?? null : actor.memberId,
+  })
+  return id
+}
+
+export async function updateTask(actor: Actor, id: string, input: Partial<TaskInput>) {
+  const task = await getTask(actor, id)
+  await checkMembers(actor, [input.assigneeId])
+  const scope = input.scope ?? task.scope
+  if (task.eventId && scope !== task.scope) throw new UserError('Cette tâche suit la visibilité de son événement.')
+  if (scope !== 'family' && task.ownerId !== actor.memberId) throw new UserError('Seule la personne qui a créé la tâche peut la rendre privée.')
+  await db.update(tasks).set({ ...input, scope, ...(scope !== 'family' && { assigneeId: task.ownerId }) }).where(eq(tasks.id, id))
+}
+
+export async function setTaskDone(actor: Actor, id: string, done: boolean) {
+  await getTask(actor, id)
+  await db.update(tasks).set({ status: done ? 'done' : 'open', completedOn: done ? today(actor) : null }).where(eq(tasks.id, id))
+}
+
+export async function deleteTask(actor: Actor, id: string) {
+  const task = await getTask(actor, id)
+  // Un préparatif est écarté et non effacé, sinon il serait recréé au prochain passage.
+  if (task.prepStepId) await db.update(tasks).set({ status: 'skipped' }).where(eq(tasks.id, id))
+  else await db.delete(tasks).where(eq(tasks.id, id))
+}
+
+/* ---------- Rituels ---------- */
+
+export async function getRitual(actor: Actor, id: string) {
+  const [ritual] = await db.select().from(rituals).where(and(eq(rituals.id, id), visible(rituals, actor)))
+  if (!ritual) throw new UserError('Rituel introuvable.')
+  return ritual
+}
+
+export async function createRitual(actor: Actor, input: RitualInput) {
+  const id = newId()
+  await db.insert(rituals).values({
+    id, householdId: actor.householdId, ownerId: actor.memberId, ...input,
+    preferences: input.preferences ?? '', template: input.template ?? '',
+  })
+  return id
+}
+
+export async function updateRitual(actor: Actor, id: string, input: RitualInput) {
+  const ritual = await getRitual(actor, id)
+  if (input.scope !== 'family' && ritual.ownerId !== actor.memberId) throw new UserError('Seule la personne qui a créé le rituel peut le rendre privé.')
+  await db.update(rituals).set({ ...input, preferences: input.preferences ?? '', template: input.template ?? '' }).where(eq(rituals.id, id))
+}
+
+export async function deleteRitual(actor: Actor, id: string) {
+  await getRitual(actor, id)
+  await db.batch([
+    db.update(events).set({ ritualId: null }).where(eq(events.ritualId, id)),
+    db.delete(suggestions).where(eq(suggestions.ritualId, id)),
+    db.delete(rituals).where(eq(rituals.id, id)),
+  ])
+}
+
+export type RitualStatus = Ritual & { periods: (ReturnType<typeof periods>[number] & { planned: Occurrence[]; missing: number })[] }
+
+export async function listRituals(actor: Actor, horizon = 4): Promise<RitualStatus[]> {
+  const rows = await db.select().from(rituals).where(visible(rituals, actor)).orderBy(asc(rituals.createdAt))
+  if (!rows.length) return []
+  const now = today(actor)
+  const linked = await db.select().from(events).where(and(visible(events, actor), inArray(events.ritualId, rows.map((r) => r.id))))
+  return rows.map((ritual) => {
+    const own = linked.filter((e) => e.ritualId === ritual.id)
+    return {
+      ...ritual,
+      periods: periods(ritual.unit, now, horizon).map((p) => {
+        const planned = expand(own, p.from, p.to).filter((o) => o.date >= p.from)
+        return { ...p, planned, missing: Math.max(0, ritual.count - planned.length) }
+      }),
+    }
+  })
+}
+
+export type FreeSlot = { start: string; end: string; conflicts: string[] }
+
+/**
+ * Créneaux d'une période, les plus libres d'abord. Les engagements privés des autres
+ * comptent, mais n'apparaissent que comme « occupé ».
+ */
+export async function findSlots(actor: Actor, ritualId: string, periodIndex = 0): Promise<{ period: ReturnType<typeof periods>[number]; slots: FreeSlot[] }> {
+  const ritual = await getRitual(actor, ritualId)
+  const now = today(actor)
+  const period = periods(ritual.unit, now, periodIndex + 1)[periodIndex]
+  const options = candidates(ritual.slot, period, now)
+  if (!options.length) return { period, slots: [] }
+  const rows = await db.select().from(events).where(eq(events.householdId, actor.householdId))
+  const { members: people } = await getHousehold(actor)
+  const name = (id: string) => people.find((m) => m.id === id)?.name ?? '?'
+  const busy = expand(rows, options[0].start, options.at(-1)!.end)
+    .filter((o) => ritual.scope === 'family' || o.event.ownerId === actor.memberId || o.event.memberIds.includes(actor.memberId))
+  const slots = options.map((slot) => {
+    const hits = busy.filter((o) => o.date <= slot.end && o.endDate >= slot.start && (
+      ritual.slot !== 'evening' || !o.event.startTime || (o.event.endTime ?? o.event.startTime) > '18:00'))
+    return {
+      ...slot,
+      conflicts: [...new Set(hits.map(({ event }) =>
+        event.scope === 'family' || event.ownerId === actor.memberId ? event.title : `${name(event.ownerId)} : occupé`))],
+    }
+  })
+  return { period, slots: slots.sort((a, b) => a.conflicts.length - b.conflicts.length || a.start.localeCompare(b.start)) }
+}
+
+export async function listIdeas(actor: Actor, ritualId: string) {
+  await getRitual(actor, ritualId)
+  return db.select().from(suggestions).where(eq(suggestions.ritualId, ritualId)).orderBy(desc(suggestions.createdAt)).limit(12)
+}
+
+export async function saveIdeas(actor: Actor, ritualId: string, ideas: IdeaInput[]) {
+  await getRitual(actor, ritualId)
+  await db.insert(suggestions).values(ideas.map((idea) => ({ id: newId(), ritualId, ...idea })))
+}
+
+export async function deleteIdea(actor: Actor, ritualId: string, id: string) {
+  await getRitual(actor, ritualId)
+  await db.delete(suggestions).where(and(eq(suggestions.id, id), eq(suggestions.ritualId, ritualId)))
+}
+
+/** Pose un rituel au calendrier avec sa liste de préparatifs. */
+export async function planRitual(actor: Actor, ritualId: string, input: { title: string; location?: string; notes?: string; startDate: string; endDate: string }) {
+  const ritual = await getRitual(actor, ritualId)
+  const { members: people } = await getHousehold(actor)
+  const participants = ritual.scope === 'family' ? people : people.filter((m) => m.id === actor.memberId)
+  const evening = ritual.slot === 'evening' ? { startTime: '19:30', endTime: '22:30' } : {}
+  return createEvent(actor, { ...input, ...evening, scope: ritual.scope, memberIds: participants.map((m) => m.id) }, {
+    ritualId, steps: templateSteps(ritual.template, childAges(participants, today(actor))),
+  })
+}
+
+export const childAges = (people: Member[], now: string) =>
+  people.filter((m) => m.kind === 'child' && m.birthYear).map((m) => Number(now.slice(0, 4)) - m.birthYear!)

@@ -1,0 +1,248 @@
+'use server'
+
+import { revalidatePath } from 'next/cache'
+import { headers } from 'next/headers'
+import { redirect } from 'next/navigation'
+import { z, ZodError } from 'zod'
+import { isTimezone } from '@/lib/dates'
+import * as auth from './auth'
+import * as oauth from './oauth'
+import * as service from './service'
+import { UserError, type Actor } from './service'
+
+export type Result = { error?: string; link?: string } | void
+
+async function guard(work: () => Promise<Result>): Promise<Result> {
+  try {
+    return await work()
+  } catch (error) {
+    if (error instanceof UserError) return { error: error.message }
+    if (error instanceof ZodError) return { error: error.issues[0].message }
+    throw error
+  }
+}
+
+const run = (work: (actor: Actor) => Promise<Result>) => guard(async () => {
+  const result = await work(await auth.requireActor())
+  revalidatePath('/', 'layout')
+  return result
+})
+
+const str = (form: FormData, key: string) => String(form.get(key) ?? '').trim()
+const orNull = (form: FormData, key: string) => str(form, key) || null
+
+/* Comptes */
+
+const email = z.string().trim().toLowerCase().email('Adresse e-mail invalide')
+const safePath = (path: string) => (/^\/(?![/\\])/.test(path) ? path : '/')
+
+export async function logIn(form: FormData) {
+  return guard(async () => {
+    await auth.logIn(email.parse(str(form, 'email')), String(form.get('password') ?? ''))
+    redirect(safePath(str(form, 'next')))
+  })
+}
+
+export async function signUp(form: FormData) {
+  return guard(async () => {
+    const timezone = str(form, 'timezone')
+    await auth.signUp({
+      name: z.string().min(1, 'Donne ton prénom').max(60).parse(str(form, 'name')),
+      email: email.parse(str(form, 'email')),
+      password: z.string().min(10, 'Mot de passe : 10 caractères minimum').max(200).parse(String(form.get('password') ?? '')),
+      household: str(form, 'household').slice(0, 80),
+      timezone: isTimezone(timezone) ? timezone : 'Europe/Paris',
+      code: str(form, 'code'),
+      invite: str(form, 'invite') || undefined,
+    })
+    redirect('/')
+  })
+}
+
+export async function logOut() {
+  await auth.logOut()
+  redirect('/connexion')
+}
+
+export async function invite() {
+  return run(async (actor) => ({ link: `${oauth.baseUrl(await headers())}/inscription?invite=${await auth.createInvite(actor)}` }))
+}
+
+/* Événements */
+
+function eventFrom(form: FormData) {
+  const allDay = form.has('allDay')
+  const freq = str(form, 'freq')
+  return service.eventInput.parse({
+    title: str(form, 'title'), scope: str(form, 'scope'),
+    startDate: str(form, 'startDate'), endDate: orNull(form, 'endDate'),
+    startTime: allDay ? null : orNull(form, 'startTime'), endTime: allDay ? null : orNull(form, 'endTime'),
+    location: str(form, 'location'), notes: str(form, 'notes'),
+    memberIds: form.getAll('memberIds').map(String),
+    recurrence: freq ? {
+      freq, interval: Number(str(form, 'interval')) || 1, until: str(form, 'until') || undefined,
+      byWeekday: freq === 'weekly' ? form.getAll('byWeekday').map(Number) : undefined,
+    } : null,
+  })
+}
+
+export async function saveEvent(form: FormData) {
+  return run(async (actor) => {
+    const input = eventFrom(form)
+    let id = str(form, 'id')
+    if (id) await service.updateEvent(actor, id, input)
+    else id = await service.createEvent(actor, input)
+    revalidatePath('/', 'layout')
+    redirect(`/evenements/${id}`)
+  })
+}
+
+export async function deleteEvent(form: FormData) {
+  return run(async (actor) => {
+    await service.deleteEvent(actor, str(form, 'id'))
+    revalidatePath('/', 'layout')
+    redirect('/calendrier')
+  })
+}
+
+export async function skipOccurrence(form: FormData) {
+  return run((actor) => service.skipOccurrence(actor, str(form, 'id'), str(form, 'date')))
+}
+
+export async function addSteps(form: FormData) {
+  return run(async (actor) => {
+    const steps = z.array(service.stepInput).min(1, 'Choisis au moins une étape').max(40)
+      .parse(form.getAll('step').map((s) => JSON.parse(String(s))))
+    await service.addSteps(actor, str(form, 'id'), steps)
+  })
+}
+
+export async function addStep(form: FormData) {
+  return run(async (actor) => {
+    const days = Number(str(form, 'days')) * (str(form, 'when') === 'after' ? -1 : 1)
+    const step = service.stepInput.parse({ title: str(form, 'title'), daysBefore: days, assigneeId: orNull(form, 'assigneeId') })
+    const added = await service.addSteps(actor, str(form, 'id'), [step])
+    if (!added) return { error: 'Cette étape est déjà dans la liste.' }
+  })
+}
+
+export async function removeStep(form: FormData) {
+  return run((actor) => service.removeStep(actor, str(form, 'id')))
+}
+
+/* Tâches */
+
+export async function addTask(form: FormData) {
+  return run(async (actor) => {
+    await service.createTask(actor, service.taskInput.parse({
+      title: str(form, 'title'), scope: str(form, 'scope'), due: orNull(form, 'due'), assigneeId: orNull(form, 'assigneeId'),
+    }))
+  })
+}
+
+export async function editTask(form: FormData) {
+  return run(async (actor) => {
+    await service.updateTask(actor, str(form, 'id'), service.taskInput.partial().parse({
+      title: str(form, 'title'), due: orNull(form, 'due'), assigneeId: orNull(form, 'assigneeId'), notes: str(form, 'notes'),
+    }))
+  })
+}
+
+export async function toggleTask(id: string, done: boolean) {
+  return run((actor) => service.setTaskDone(actor, id, done))
+}
+
+export async function deleteTask(form: FormData) {
+  return run((actor) => service.deleteTask(actor, str(form, 'id')))
+}
+
+/* Rituels */
+
+export async function saveRitual(form: FormData) {
+  return run(async (actor) => {
+    const input = service.ritualInput.parse({
+      title: str(form, 'title'), scope: str(form, 'scope'), slot: str(form, 'slot'), unit: str(form, 'unit'),
+      count: Number(str(form, 'count')), preferences: str(form, 'preferences'), template: str(form, 'template'),
+    })
+    let id = str(form, 'id')
+    if (id) await service.updateRitual(actor, id, input)
+    else id = await service.createRitual(actor, input)
+    revalidatePath('/', 'layout')
+    redirect(`/rituels/${id}`)
+  })
+}
+
+export async function deleteRitual(form: FormData) {
+  return run(async (actor) => {
+    await service.deleteRitual(actor, str(form, 'id'))
+    revalidatePath('/', 'layout')
+    redirect('/rituels')
+  })
+}
+
+export async function planRitual(form: FormData) {
+  return run(async (actor) => {
+    const [startDate, endDate] = str(form, 'slot').split('/')
+    if (!endDate) return { error: 'Choisis une date.' }
+    const input = service.eventInput.pick({ title: true, location: true, notes: true, startDate: true }).parse({
+      title: str(form, 'title'), location: str(form, 'location'), notes: str(form, 'notes'), startDate,
+    })
+    const id = await service.planRitual(actor, str(form, 'id'), { ...input, endDate })
+    revalidatePath('/', 'layout')
+    redirect(`/evenements/${id}`)
+  })
+}
+
+export async function deleteIdea(form: FormData) {
+  return run((actor) => service.deleteIdea(actor, str(form, 'ritualId'), str(form, 'id')))
+}
+
+/* Foyer et assistant */
+
+const memberFrom = (form: FormData) => service.memberInput.parse({
+  name: str(form, 'name'), color: str(form, 'color'), birthYear: Number(str(form, 'birthYear')) || null,
+})
+
+export async function addChild(form: FormData) {
+  return run((actor) => service.addChild(actor, memberFrom(form)))
+}
+
+export async function editMember(form: FormData) {
+  return run((actor) => service.updateMember(actor, str(form, 'id'), memberFrom(form)))
+}
+
+export async function editHousehold(form: FormData) {
+  return run(async (actor) => {
+    const timezone = str(form, 'timezone')
+    if (!isTimezone(timezone)) return { error: 'Fuseau horaire inconnu, ex. Europe/Paris.' }
+    await service.updateHousehold(actor, {
+      name: z.string().min(1, 'Donne un nom au foyer').max(80).parse(str(form, 'name')), homeCity: str(form, 'homeCity').slice(0, 120), timezone,
+    })
+  })
+}
+
+export async function addFact(form: FormData) {
+  return run(async (actor) => {
+    const input = z.object({ text: z.string().min(1, 'Écris quelque chose').max(500), scope: service.eventInput.shape.scope })
+      .parse({ text: str(form, 'text'), scope: str(form, 'scope') })
+    await service.addFact(actor, input)
+  })
+}
+
+export async function deleteFact(form: FormData) {
+  return run(async (actor) => { await service.deleteFact(actor, str(form, 'id')) })
+}
+
+export async function revokeGrant(form: FormData) {
+  return run(async (actor) => { await oauth.revokeGrant(actor, str(form, 'id')) })
+}
+
+export async function approveAssistant(form: FormData) {
+  return guard(async () => {
+    const actor = await auth.requireActor()
+    const query = Object.fromEntries(new URLSearchParams(str(form, 'query'))) as oauth.AuthRequest
+    const request = await oauth.checkAuthRequest(query, oauth.baseUrl(await headers()))
+    if (str(form, 'decision') !== 'allow') redirect(oauth.redirectWith(request.redirectUri, { error: 'access_denied', state: query.state }))
+    redirect(oauth.redirectWith(request.redirectUri, { code: await oauth.issueCode(actor, request), state: query.state }))
+  })
+}
