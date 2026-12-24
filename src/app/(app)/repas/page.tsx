@@ -31,7 +31,7 @@ export default async function MealsPage({ searchParams }: { searchParams: Promis
           ))}
         </div>
         <button className="button primary">{project ? 'Enregistrer et mettre à jour les courses' : 'Enregistrer et préparer les courses'}</button>
-        <small>Un projet « Courses » s’ouvre. Ton assistant y propose la liste, tu coches ce qu’il faut garder.</small>
+        <small>Un projet « Courses » s’ouvre. Ton assistant y propose chaque article par rayon : décoche ce que tu as déjà, puis coche au fil des courses.</small>
       </ActionForm>
       {project && <p><Link href={`/projets/${project.id}`}>Voir les courses de cette semaine</Link></p>}
       <AskAssistant label="Demander des idées de repas à mon assistant"

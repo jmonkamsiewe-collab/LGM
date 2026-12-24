@@ -8,6 +8,8 @@ import { z, ZodError } from 'zod'
 import { addDays, isTimezone, range } from '@/lib/dates'
 import { firstDay } from '@/lib/routine'
 import * as auth from './auth'
+import { parseItems } from '@/lib/checklist'
+import * as context from './context'
 import * as oauth from './oauth'
 import * as proactive from './proactive'
 import * as push from './push'
@@ -235,6 +237,20 @@ export async function toggleTask(id: string, done: boolean) {
   return run((actor) => service.setTaskDone(actor, id, done))
 }
 
+export async function toggleItem(id: string, done: boolean) {
+  return run((actor) => service.setItemDone(actor, id, done))
+}
+
+export async function deleteItem(id: string) {
+  return run((actor) => service.deleteItem(actor, id))
+}
+
+export async function addItems(form: FormData) {
+  return run(async (actor) => {
+    if (!await service.addItems(actor, str(form, 'id'), parseItems(str(form, 'items')))) return { error: 'C’est déjà dans la liste.' }
+  })
+}
+
 export async function deleteTask(form: FormData) {
   return run((actor) => service.deleteTask(actor, str(form, 'id')))
 }
@@ -275,8 +291,9 @@ export async function saveProject(form: FormData) {
 export async function settleProposals(form: FormData) {
   return run(async (actor) => {
     const accepted = str(form, 'decision') === 'refuse' ? [] : form.getAll('step').map(String)
-    if (str(form, 'decision') !== 'refuse' && !accepted.length) return { error: 'Coche au moins une étape, ou refuse tout.' }
-    await service.settleProposals(actor, str(form, 'id'), form.getAll('shown').map(String), accepted)
+    const kept = str(form, 'decision') === 'refuse' ? [] : form.getAll('item').map(String)
+    if (str(form, 'decision') !== 'refuse' && !accepted.length && !kept.length) return { error: 'Coche au moins une ligne, ou refuse tout.' }
+    await service.settleProposals(actor, str(form, 'id'), form.getAll('shown').map(String), accepted, kept)
   })
 }
 
@@ -302,7 +319,7 @@ export async function saveMeals(form: FormData) {
   return run(async (actor) => {
     const week = service.eventInput.shape.startDate.parse(str(form, 'week'))
     const input = range(week, addDays(week, 6)).flatMap((day) => (['lunch', 'dinner'] as const).map((slot) => service.mealInput.parse({ date: day, slot, title: str(form, `${slot}:${day}`) })))
-    const text = 'Voici nos repas de la semaine. Prépare la liste de courses, regroupée par rayon, avec les quantités pour nous tous.'
+    const text = 'Voici nos repas de la semaine. Prépare la liste de courses complète : chaque article avec sa quantité pour nous tous, rangé par rayon.'
     await requests.checkRequest(actor, text)
     const [shopping] = await service.planMeals(actor, input)
     if (!shopping) return { error: 'Note au moins un repas.' }
@@ -321,6 +338,18 @@ export async function saveRhythm(form: FormData) {
     })
     await service.saveRhythm(actor, input)
   })
+}
+
+/* Position */
+
+export async function savePosition(lat: number, lon: number, quiet = false) {
+  // Mise à jour discrète : la page affichée n'a pas à se recharger.
+  const save = (actor: Actor) => context.savePosition(actor, Number(lat), Number(lon))
+  return quiet ? guard(async () => save(await auth.requireActor())) : run(save)
+}
+
+export async function forgetPosition() {
+  return run((actor) => context.forgetPosition(actor))
 }
 
 /* Questions de l'app */

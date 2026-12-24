@@ -6,6 +6,7 @@ import { addDays, relativeDay, capitalize, formatTime } from '@/lib/dates'
 import { addTask, deleteTask, editTask, planTask, savePlan, toggleTask } from '@/server/actions'
 import type { Member, TaskRow } from '@/server/service'
 import { ActionForm, Field, ScopeField } from './form'
+import { Checklist } from './checklist'
 import { Icon } from './icons'
 import { ScopeTag } from './scope'
 
@@ -46,12 +47,14 @@ export function TaskItem({ task, people, today, showEvent = true, showDue = true
             {showDue && task.due && task.due !== day && <span className={late ? 'late' : ''}>{capitalize(relativeDay(task.due, today))}</span>}
             {!day && task.plannedOn && !done && <span>Prévu {relativeDay(task.plannedOn, today)}{task.plannedAt && ` à ${formatTime(task.plannedAt)}`}</span>}
             {day && task.minutes && <span>{task.minutes} min</span>}
+            {task.items.length > 0 && <span>{task.items.filter((i) => i.done).length} sur {task.items.length}</span>}
             {showEvent && task.eventTitle && <span>Pour {task.eventTitle}</span>}
             {showProject && task.projectTitle && <span>Projet {task.projectTitle}</span>}
           </span>
         </button>
         {person && <Avatar person={person} />}
       </div>
+      {(editing || (!showProject && task.items.length > 0)) && <Checklist task={task} editing={editing} />}
       {editing && (
         <div className="task-edit">
           {day && <Plan task={task} day={day} onDone={() => setEditing(false)} />}

@@ -1,7 +1,8 @@
 import { and, asc, desc, eq, getTableColumns, gte, inArray, isNotNull, isNull, lt, lte, max, ne, or, type SQL } from 'drizzle-orm'
 import { z } from 'zod'
-import { db, eventChecks, events, facts, households, MEAL_SLOTS, meals, members, prepSteps, PROJECT_STATUS, projects, proposals, requests, rituals, SCOPES, suggestions, tasks, templates, WISH_KINDS, wishes, users, type Scope } from '@/db'
+import { db, eventChecks, events, facts, households, items, MEAL_SLOTS, meals, members, prepSteps, PROJECT_STATUS, projects, proposals, requests, rituals, SCOPES, suggestions, tasks, templates, WISH_KINDS, wishes, users, type Scope } from '@/db'
 import { addDays, capitalize, diffDays, format, isDate, nowIn, startOfWeek } from '@/lib/dates'
+import { parseItems } from '@/lib/checklist'
 import { DEFAULT_RHYTHM, reviewPlan, toMinutes, type Rhythm } from '@/lib/planning'
 import { dueDate, TEMPLATES, templateSteps, type Step } from '@/lib/prep'
 import { occurrences } from '@/lib/recurrence'
@@ -384,7 +385,8 @@ export async function templateOptions(actor: Actor, ages: number[] = []): Promis
 
 /* ---------- Tâches ---------- */
 
-export type TaskRow = Task & { eventTitle: string | null; eventDate: string | null; projectTitle: string | null }
+export type Item = typeof items.$inferSelect
+export type TaskRow = Task & { items: Item[]; eventTitle: string | null; eventDate: string | null; projectTitle: string | null }
 
 export async function listTasks(actor: Actor, filter: { status?: 'open' | 'done'; eventId?: string; projectId?: string; from?: string; to?: string } = {}): Promise<TaskRow[]> {
   await syncPrep(actor)
@@ -399,8 +401,9 @@ export async function listTasks(actor: Actor, filter: { status?: 'open' | 'done'
       filter.to ? lte(tasks.due, filter.to) : undefined,
     ))
     .orderBy(isNull(tasks.due), asc(tasks.due), asc(tasks.createdAt))
+  const lists = Map.groupBy(rows.length ? await db.select().from(items).where(inArray(items.taskId, rows.map((r) => r.task.id))).orderBy(asc(items.position)) : [], (i) => i.taskId)
   return rows.map(({ task, eventTitle, eventDate, projectTitle }) => ({
-    ...task, eventTitle, projectTitle, eventDate: task.occurrence && task.occurrence !== 'once' ? task.occurrence : eventDate,
+    ...task, items: lists.get(task.id) ?? [], eventTitle, projectTitle, eventDate: task.occurrence && task.occurrence !== 'once' ? task.occurrence : eventDate,
   }))
 }
 
@@ -451,6 +454,45 @@ async function checkPlan(actor: Actor, task: Task | null, input: Partial<TaskInp
 export async function setTaskDone(actor: Actor, id: string, done: boolean) {
   await getTask(actor, id)
   await db.update(tasks).set({ status: done ? 'done' : 'open', completedOn: done ? today(actor) : null }).where(eq(tasks.id, id))
+}
+
+/** Ajoute des articles à la liste d'une tâche, sans doublon. */
+export async function addItems(actor: Actor, taskId: string, titles: string[]) {
+  const task = await getTask(actor, taskId)
+  const known = await db.select().from(items).where(eq(items.taskId, taskId))
+  const seen = new Set(known.map((i) => i.title.toLowerCase()))
+  const fresh = titles.filter((t) => !seen.has(t.toLowerCase()) && seen.add(t.toLowerCase()))
+  if (known.length + fresh.length > 100) throw new UserError('Liste trop longue : 100 articles au maximum.')
+  if (!fresh.length) return 0
+  const from = Math.max(-1, ...known.map((i) => i.position)) + 1
+  await db.insert(items).values(fresh.map((title, i) => ({ id: newId(), taskId, title, position: from + i })))
+  if (task.status === 'done') await setTaskDone(actor, taskId, false)
+  return fresh.length
+}
+
+async function getItem(actor: Actor, id: string) {
+  const [item] = await db.select().from(items).where(eq(items.id, id))
+  if (!item) throw new UserError('Article introuvable.')
+  return { item, task: await getTask(actor, item.taskId) }
+}
+
+/** La tâche suit sa liste : terminée au dernier article coché, rouverte si l'on en décoche un. */
+async function followItems(actor: Actor, task: Task) {
+  const left = await db.select({ done: items.done }).from(items).where(eq(items.taskId, task.id))
+  const done = left.length > 0 && left.every((i) => i.done)
+  if (left.length && done !== (task.status === 'done')) await setTaskDone(actor, task.id, done)
+}
+
+export async function setItemDone(actor: Actor, id: string, done: boolean) {
+  const { task } = await getItem(actor, id)
+  await db.update(items).set({ done }).where(eq(items.id, id))
+  await followItems(actor, task)
+}
+
+export async function deleteItem(actor: Actor, id: string) {
+  const { task } = await getItem(actor, id)
+  await db.delete(items).where(eq(items.id, id))
+  if (task.status === 'open') await followItems(actor, task)
 }
 
 export async function deleteTask(actor: Actor, id: string) {
@@ -575,36 +617,53 @@ export async function createProject(actor: Actor, input: ProjectInput, steps: Pr
   return id
 }
 
-export type ProposedStep = { title: string; due?: string | null; notes?: string }
+export type ProposedStep = { title: string; due?: string | null; notes?: string; items?: string[] }
 
 /**
  * Propose des étapes, sans créer de tâche. Une liste envoyée après un nouveau message de la personne
  * remplace la précédente ; sinon elle la complète. Les doublons sont ignorés.
  */
 export async function proposeSteps(actor: Actor, projectId: string, steps: ProposedStep[]) {
-  await getProject(actor, projectId)
+  const project = await getProject(actor, projectId)
+  if (project.source?.startsWith('repas:')) {
+    // Une liste de courses se coche article par article ; à défaut, on lit les articles dans les notes.
+    steps = steps.map((s) => (s.items?.length ? s : { ...s, items: parseItems(s.notes ?? ''), notes: '' }))
+    if (!steps.some((s) => s.items!.length)) throw new UserError('Liste refusée : il manque les articles. Fais une étape par rayon, avec dans items chaque article et sa quantité (« 6 œufs », « 1 kg de courgettes »). Si items n’est pas disponible, mets-les dans notes, séparés par des virgules.')
+  }
   const [last] = await db.select({ at: max(requests.createdAt) }).from(requests).where(eq(requests.projectId, projectId))
   if (last?.at) await db.delete(proposals).where(and(eq(proposals.projectId, projectId), lt(proposals.createdAt, last.at)))
   const [waiting, existing] = await Promise.all([db.select().from(proposals).where(eq(proposals.projectId, projectId)), listTasks(actor, { projectId })])
-  const seen = new Set([...waiting, ...existing].map((s) => s.title.toLowerCase()))
-  const fresh = steps.filter((s) => !seen.has(s.title.toLowerCase()) && seen.add(s.title.toLowerCase()))
+  const key = (title: string) => title.toLowerCase()
+  const seen = new Set(waiting.map((s) => key(s.title)))
+  const fresh = steps.map((s) => {
+    // Rayon déjà dans le projet : seuls les articles nouveaux sont proposés.
+    const had = new Set(existing.filter((t) => key(t.title) === key(s.title)).flatMap((t) => t.items.map((i) => key(i.title))))
+    return { ...s, items: (s.items ?? []).filter((i) => !had.has(key(i)) && had.add(key(i))) }
+  }).filter((s) => (s.items.length || !existing.some((t) => key(t.title) === key(s.title))) && !seen.has(key(s.title)) && seen.add(key(s.title)))
   if (waiting.length + fresh.length > 100) throw new UserError('Trop d’étapes proposées : 100 au maximum.')
-  if (fresh.length) await db.insert(proposals).values(fresh.map((s) => ({ id: newId(), projectId, title: s.title, due: s.due ?? null, notes: s.notes ?? '' })))
+  if (fresh.length) await db.insert(proposals).values(fresh.map((s) => ({ id: newId(), projectId, title: s.title, due: s.due ?? null, notes: s.notes ?? '', items: s.items })))
   return fresh.length
 }
 
 /** Les étapes choisies deviennent des tâches, les autres disparaissent. */
-export async function settleProposals(actor: Actor, projectId: string, shown: string[], accepted: string[]) {
+export async function settleProposals(actor: Actor, projectId: string, shown: string[], accepted: string[], kept?: string[]) {
   const project = await getProject(actor, projectId)
   const rows = await db.select().from(proposals).where(and(eq(proposals.projectId, projectId), inArray(proposals.id, shown)))
-  const chosen = rows.filter((s) => accepted.includes(s.id))
+  // `kept` : articles gardés, « étape:rang ». Une étape à liste est retenue dès qu'un article l'est.
+  const chosen = rows.map((s) => ({ ...s, items: kept ? s.items.filter((_, i) => kept.includes(`${s.id}:${i}`)) : s.items, listed: s.items.length > 0 }))
+    .filter((s) => (kept && s.listed ? s.items.length > 0 : accepted.includes(s.id)))
+  const open = chosen.some((s) => s.listed) ? await listTasks(actor, { projectId, status: 'open' }) : []
+  const same = (s: { title: string; listed: boolean }) => (s.listed ? open.find((t) => t.title.toLowerCase() === s.title.toLowerCase()) : undefined)
+  const added = chosen.filter((s) => !same(s))
+  const rowsFor = (s: (typeof chosen)[number], taskId: string, from = 0) => s.items.map((title, i) => ({ id: `${s.id}-${i}`, taskId, title, position: from + i }))
+  const list = chosen.flatMap((s) => { const t = same(s); return rowsFor(s, t?.id ?? s.id, t ? Math.max(-1, ...t.items.map((i) => i.position)) + 1 : 0) })
   const clear = db.delete(proposals).where(and(eq(proposals.projectId, projectId), inArray(proposals.id, shown)))
   if (!chosen.length) await clear
-  else await db.batch([clear, db.insert(tasks).values(chosen.map((s) => ({
+  else await db.batch([clear, ...(added.length ? [db.insert(tasks).values(added.map((s) => ({
     // Même identifiant : une double validation ne crée pas deux tâches.
     id: s.id, householdId: project.householdId, ownerId: project.ownerId, scope: project.scope, title: s.title, due: s.due, notes: s.notes,
     projectId, assigneeId: project.scope === 'family' ? null : actor.memberId,
-  }))).onConflictDoNothing()])
+  }))).onConflictDoNothing()] : []), ...(list.length ? [db.insert(items).values(list).onConflictDoNothing()] : [])])
   return chosen.length
 }
 

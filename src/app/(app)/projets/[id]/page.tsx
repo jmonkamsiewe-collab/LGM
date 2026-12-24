@@ -4,6 +4,7 @@ import { ScopeTag } from '@/components/scope'
 import { ProjectForm } from '@/components/project-form'
 import { QuickTask, TaskList } from '@/components/tasks'
 import { ProjectComposer, Thread } from '@/components/thread'
+import { progress } from '@/lib/checklist'
 import { format } from '@/lib/dates'
 import { deleteProject, settleProposals } from '@/server/actions'
 import { orNotFound, pageContext } from '@/server/page'
@@ -19,6 +20,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
   const [origin, originId] = project.source?.split(':') ?? []
   const open = tasks.filter((t) => t.status === 'open')
   const done = tasks.filter((t) => t.status === 'done')
+  const count = progress(tasks)
   return (
     <div className="narrow">
       <header className={`event-head scope-${project.scope}`}>
@@ -28,20 +30,23 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
         {project.due && <p className={project.status === 'active' && project.due < now ? 'late' : ''}>Pour le {format(project.due, 'long')}</p>}
         {origin && <p><Link href={origin === 'repas' ? `/repas?semaine=${originId}` : `/evenements/${originId}`}>{origin === 'repas' ? 'Voir les repas' : 'Voir dans le calendrier'}</Link></p>}
         {project.notes && <p className="notes">{project.notes}</p>}
-        {tasks.length > 0 && <><div className="bar"><i style={{ width: `${(100 * done.length) / tasks.length}%` }} /></div><small>{done.length} sur {tasks.length} fait</small></>}
+        {tasks.length > 0 && <><div className="bar"><i style={{ width: `${(100 * count.done) / count.total}%` }} /></div><small>{count.done} sur {count.total} fait</small></>}
       </header>
       {proposed.length > 0 && (
         <section>
           <h2>Étapes proposées <span className="count">{proposed.length}</span></h2>
-          <p className="muted">Rien n’est encore ajouté. Garde ce qui te convient, ou explique plus bas ce qu’il faut changer.</p>
+          <p className="muted">Rien n’est encore ajouté. Décoche ce que tu as déjà ou ne veux pas, ou explique plus bas ce qu’il faut changer.</p>
           <ActionForm action={settleProposals} key={proposed.map((s) => s.id).join()}>
             <input type="hidden" name="id" value={id} />
             {proposed.map((s) => <input key={s.id} type="hidden" name="shown" value={s.id} />)}
-            <div className="picks">{proposed.map((s) => (
+            <div className="picks">{proposed.map((s) => (s.items.length ? (
+              <fieldset key={s.id} className="shelf"><legend>{s.title}</legend>{s.notes && <small>{s.notes}</small>}
+                {s.items.map((item, i) => <label key={i} className="check"><input type="checkbox" name="item" value={`${s.id}:${i}`} defaultChecked /><span>{item}</span></label>)}</fieldset>
+            ) : (
               <label key={s.id} className="check"><input type="checkbox" name="step" value={s.id} defaultChecked /><span><strong>{s.title}</strong>
                 {(s.due || s.notes) && <small>{[s.due && format(s.due, 'long'), s.notes].filter(Boolean).join(', ')}</small>}</span></label>
-            ))}</div>
-            <div className="row"><button className="button primary">Ajouter les étapes cochées</button><button className="button" name="decision" value="refuse">Tout refuser</button></div>
+            )))}</div>
+            <div className="row"><button className="button primary">Ajouter ce qui est coché</button><button className="button" name="decision" value="refuse">Tout refuser</button></div>
           </ActionForm>
         </section>
       )}

@@ -21,7 +21,7 @@ export function Gaps({ gaps, people }: { gaps: Gap[]; people: Member[] }) {
                   <input type="hidden" name="key" value={g.key} />
                   {g.input === 'member'
                     ? <select name="value" required defaultValue="" aria-label={g.question}><option value="" disabled>Choisir</option>{people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
-                    : <input type={g.input} name="value" required maxLength={120} placeholder={g.placeholder} aria-label={g.question} />}
+                    : <input type={g.input} name="value" required maxLength={300} placeholder={g.placeholder} aria-label={g.question} />}
                   <button className="button">Valider</button>
                 </ActionForm>
               )}

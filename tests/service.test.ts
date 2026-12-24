@@ -228,3 +228,32 @@ test('plan refusé : rien n’est écrit', async () => {
   expect(await s.getRhythm(ana)).toMatchObject({ known: true, rhythm: { peak: 'evening', fill: 60 } })
   await expect(s.saveRhythm(ana, { dayEnd: '08:30' })).rejects.toThrow('deux heures')
 })
+
+test('la liste de courses se coche article par article', async () => {
+  const [{ projectId }] = await s.planMeals(ana, [{ date: '2031-05-06', slot: 'dinner', title: 'Gratin' }])
+  const shown = async () => (await s.listProjects(ana)).find((p) => p.id === projectId)!.proposed
+  // Un nom de rayon seul ne suffit pas ; des articles dans les notes sont repris.
+  await expect(s.proposeSteps(ana, projectId, [{ title: 'Légumes' }])).rejects.toThrow('il manque les articles')
+  await s.proposeSteps(ana, projectId, [{ title: 'Légumes', items: ['1 kg de courgettes', '2 oignons'] }, { title: 'Crèmerie', notes: '- 1,5 l de lait\n- 6 œufs' }])
+  const steps = await shown()
+  expect(steps.find((p) => p.title === 'Crèmerie')!.items).toEqual(['1,5 l de lait', '6 œufs'])
+  const [veg, milk] = ['Légumes', 'Crèmerie'].map((t) => steps.find((p) => p.title === t)!.id)
+  await s.settleProposals(ana, projectId, [veg, milk], [], [`${veg}:0`, `${veg}:1`, `${milk}:1`])
+  const get = async (title: string) => (await s.listTasks(ben, { projectId })).filter((t) => t.title === title)
+  expect((await get('Crèmerie'))[0].items.map((i) => i.title)).toEqual(['6 œufs'])
+
+  const [task] = await get('Légumes')
+  await Promise.all([s.setItemDone(ana, task.items[0].id, true), s.setItemDone(ben, task.items[1].id, true)])
+  expect((await get('Légumes'))[0].status).toBe('done')
+  await s.setItemDone(ben, task.items[0].id, false)
+  expect((await get('Légumes'))[0].status).toBe('open')
+  await expect(s.setItemDone(eve, task.items[0].id, true)).rejects.toThrow('introuvable')
+
+  // Un complément rejoint le rayon existant, sans doublon.
+  await s.proposeSteps(ana, projectId, [{ title: 'légumes', items: ['2 oignons', 'Ail'] }])
+  const [more] = await shown()
+  expect(more.items).toEqual(['Ail'])
+  await s.settleProposals(ana, projectId, [more.id], [], [`${more.id}:0`])
+  expect((await get('Légumes')).map((t) => t.items.map((i) => i.title))).toEqual([['1 kg de courgettes', '2 oignons', 'Ail']])
+  await s.deleteProject(ana, projectId)
+})

@@ -5,6 +5,7 @@ import { nodeWebhookSender } from '@modelcontextprotocol/server/ext/events/node'
 import { and, asc, count, desc, eq, gt, isNull, lt, lte } from 'drizzle-orm'
 import { z } from 'zod'
 import { db, eventSubscriptions, oauthClients, oauthGrants, requests, users } from '@/db'
+import { contextBrief } from './context'
 import { newId, randomToken, sha256 } from './crypto'
 import { actorFor } from './actor'
 import { getProject, listProjects, listTasks, UserError, type Actor } from './service'
@@ -37,6 +38,13 @@ export async function listRequests(actor: Actor, projectId?: string): Promise<Re
 
 /** Ce que lit l'assistant. La consigne part avec chaque demande : ses instructions générales peuvent dater. */
 export async function requestText(actor: Actor, r: Request) {
+  return `${await requestBody(actor, r)}
+
+[Contexte de la personne, à prendre en compte dans ta réponse : ${JSON.stringify(await contextBrief(actor))}
+Pars de currentPosition si elle est donnée et si la demande concerne ici et maintenant, sinon de home. Compte les trajets. N'invente pas ce qui manque : demande-le.]`
+}
+
+async function requestBody(actor: Actor, r: Request) {
   if (r.auto) return `${r.text}
 
 [Point automatique envoyé par Maisonnée. Comporte-toi en assistant personnel qui prend les devants : lis get_overview, choisis les 1 à 3 sujets les plus urgents, et réponds avec answer_request par un message court et chaleureux qui pose des questions précises, en proposant à chaque fois une ou deux réponses possibles. Signale aussi un conflit ou un oubli que tu remarques. Ne crée et ne modifie rien sans accord. Ne repose pas une question déjà posée dans les derniers échanges.]`
@@ -47,14 +55,16 @@ export async function requestText(actor: Actor, r: Request) {
 
 [Cette demande concerne UN SEUL projet, déjà créé dans Maisonnée. Le voici en entier : inutile de lister les projets, et ne parle pas des autres.
 ${JSON.stringify(content)}
-Ne crée pas un autre projet. S'il te manque une information importante (budget, délai, contraintes, goûts), pose d'abord 2 à 4 questions avec answer_request, sans proposer d'étapes. Sinon, cherche ce qu'il faut savoir, puis propose des étapes concrètes et datées avec create_tasks et projectId ${r.projectId}. Elles restent des propositions tant que la personne ne les a pas validées dans l'app. Une nouvelle liste remplace la précédente : redonne-la complète. Ajuste le titre et les notes avec update_project si utile, et termine par answer_request avec requestId ${r.id}.]`
+Ne crée pas un autre projet. S'il te manque une information importante (budget, délai, contraintes, goûts), pose d'abord 2 à 4 questions avec answer_request, sans proposer d'étapes. Sinon, cherche ce qu'il faut savoir, puis propose des étapes concrètes et datées avec create_tasks et projectId ${r.projectId}. Pour des courses ou une liste, fais une étape par rayon ou catégorie et mets dans items chaque article avec sa quantité, un par entrée. Elles restent des propositions tant que la personne ne les a pas validées dans l'app. Une nouvelle liste remplace la précédente : redonne-la complète. Ajuste le titre et les notes avec update_project si utile, et termine par answer_request avec requestId ${r.id}.]`
 }
 
 /** Tout ce qu'il faut savoir d'un projet, avec les derniers échanges de la personne à son sujet. */
 export async function projectBrief(actor: Actor, projectId: string) {
   const project = await getProject(actor, projectId)
   const [tasks, all, exchanges] = await Promise.all([listTasks(actor, { projectId }), listProjects(actor), listRequests(actor, projectId)])
-  const step = (t: { title: string; due: string | null }) => ({ title: t.title, due: t.due ?? undefined })
+  const step = (t: { title: string; due: string | null; items: (string | { title: string; done: boolean })[] }) => ({
+    title: t.title, due: t.due ?? undefined, items: t.items.length ? t.items.map((i) => (typeof i === 'string' ? i : `${i.title}${i.done ? ' (coché)' : ''}`)) : undefined,
+  })
   return {
     projectId, title: project.title, notes: project.notes || undefined, due: project.due ?? undefined, scope: project.scope, status: project.status,
     openSteps: tasks.filter((t) => t.status === 'open').map(step), doneSteps: tasks.filter((t) => t.status === 'done').map((t) => t.title),

@@ -1,11 +1,14 @@
 import type { Metadata } from 'next'
 import { headers } from 'next/headers'
+import Link from 'next/link'
 import { ActionForm, AskAssistant, Copyable, ScopeField } from '@/components/form'
 import { Icon } from '@/components/icons'
+import { Position } from '@/components/position'
 import { Thread } from '@/components/thread'
 import { addFact, askAssistant, deleteFact, revokeGrant, saveChatUrl, setProactive } from '@/server/actions'
 import { baseUrl, listGrants } from '@/server/oauth'
 import { pageContext } from '@/server/page'
+import { getPosition } from '@/server/context'
 import { getProactive } from '@/server/proactive'
 import { getChatUrl, listener, listRequests } from '@/server/requests'
 import { listFacts } from '@/server/service'
@@ -13,6 +16,11 @@ import { listFacts } from '@/server/service'
 export const metadata: Metadata = { title: 'Assistant' }
 
 const WATCH = 'Abonne-toi à l’événement request.created de Maisonnée (MCP Events), pour être prévenu dès que j’écris. Ne crée pas de vérification programmée, par exemple toutes les heures : si tu ne peux pas t’abonner à cet événement, dis-le-moi. À chaque nouvelle demande, lis-la avec list_requests, traite-la avec les outils de Maisonnée, puis réponds avec answer_request. Je t’autorise à le faire sans me redemander, sauf pour supprimer. Commence par les demandes déjà en attente.'
+const since = (at: number) => {
+  const minutes = Math.round((Date.now() - at) / 60_000)
+  return minutes < 2 ? 'à l’instant' : minutes < 60 ? `il y a ${minutes} min` : minutes < 1440 ? `il y a ${Math.round(minutes / 60)} h` : 'il y a plus d’un jour'
+}
+
 const ASKS = [
   ['Faire le point du matin', 'Fais-moi le point de la journée : ce qui est prévu, ce que je dois faire en priorité, et ce qu’il faut anticiper cette semaine.'],
   ['Préparer ma semaine', 'Prépare ma semaine : repère les journées trop chargées, les conflits et les tâches sans date, puis propose-moi un plan. Applique-le quand je l’ai validé.'],
@@ -21,8 +29,8 @@ const ASKS = [
 ]
 
 export default async function AssistantPage() {
-  const { actor } = await pageContext()
-  const [grants, facts, requests, watcher, chatUrl, proactive, head] = await Promise.all([listGrants(actor), listFacts(actor), listRequests(actor), listener(actor), getChatUrl(actor), getProactive(actor), headers()])
+  const { actor, household } = await pageContext()
+  const [grants, facts, requests, watcher, chatUrl, proactive, position, head] = await Promise.all([listGrants(actor), listFacts(actor), listRequests(actor), listener(actor), getChatUrl(actor), getProactive(actor), getPosition(actor), headers()])
   const url = `${baseUrl(head)}/mcp`
   const connected = grants.length > 0
   const day = (ms: number) => new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium', timeZone: actor.timezone }).format(ms)
@@ -107,7 +115,11 @@ export default async function AssistantPage() {
       </section>
 
       <section>
-        <h2>Ce que l’assistant doit savoir</h2>
+        <h2>Mon contexte</h2>
+        <p className="muted">Joint à chacune de tes demandes, avec la date, les âges et <Link href="/rythme">ton rythme</Link>.</p>
+        <p>{household.homeCity ? <>Vous habitez à <strong>{household.homeCity}</strong>. </> : 'La ville du foyer n’est pas renseignée. '}<Link href="/famille">Modifier</Link></p>
+        <Position shared={position && since(position.at)} />
+        <h3>À savoir sur nous</h3>
         <ul className="picks">
           {facts.map((f) => (
             <li key={f.id} className={`scope-${f.scope}`}><span>{f.text}</span>

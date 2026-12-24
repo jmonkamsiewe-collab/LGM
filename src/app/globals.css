@@ -261,3 +261,8 @@ form.stack + .panel { margin-top: 1.5rem; } .ask + section { margin-top: 1rem; }
 .scopes a[class] { color: var(--s); } .scopes a[class]::before { content: ''; display: inline-block; width: .55rem; height: .55rem; margin-right: .4rem; border-radius: 50%; background: currentColor; }
 .scopes a[class][aria-current] { background: var(--s); color: light-dark(#fff, #14191f); }
 .task[class*='scope-'], .project { box-shadow: inset 4px 0 0 var(--s); }
+.checklist { padding: 0 .9rem .5rem 2.9rem; } .checklist li { display: flex; align-items: center; gap: .5rem; } .checklist li + li { border-top: 1px solid var(--line); }
+.checklist label { flex: 1; min-width: 0; display: flex; align-items: center; gap: .75rem; min-height: 2.75rem; cursor: pointer; overflow-wrap: anywhere; } .checklist label.done { color: var(--soft); text-decoration: line-through; }
+.checklist input[type=checkbox] { width: 1.3rem; height: 1.3rem; flex: none; accent-color: var(--s); } .checklist form { margin-top: .6rem; }
+.checklist .bare { display: flex; gap: .5rem; } .checklist .bare input { flex: 1; min-width: 0; }
+.shelf { border: 0; margin: 0 0 .9rem; padding: 0; display: grid; } .shelf legend { font-weight: 650; padding: 0; } .shelf .check { min-height: 2.5rem; border-bottom: 1px solid var(--line); }

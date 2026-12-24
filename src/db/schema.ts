@@ -43,6 +43,8 @@ export const users = sqliteTable('users', {
   chatUrl: text('chat_url').notNull().default(''),
   /** Rythme de vie, voir lib/planning ; nul = pas encore décrit. */
   rhythm: text('rhythm', { mode: 'json' }).$type<Rhythm>(),
+  /** Dernière position partagée, arrondie ; nul = pas de partage. */
+  position: text('position', { mode: 'json' }).$type<{ lat: number; lon: number; at: number }>(),
   /** Points automatiques : l'assistant relance de lui-même sur ce qui n'avance pas. */
   proactive: integer('proactive', { mode: 'boolean' }).notNull().default(true),
   checkupAt: integer('checkup_at').notNull().default(0),
@@ -187,6 +189,8 @@ export const proposals = sqliteTable('proposals', {
   title: text('title').notNull(),
   due: text('due'),
   notes: text('notes').notNull().default(''),
+  /** Articles à cocher dans cette étape. */
+  items: text('items', { mode: 'json' }).$type<string[]>().notNull().default([]),
   createdAt: createdAt(),
 }, (t) => [index('proposals_project').on(t.projectId)])
 
@@ -209,6 +213,15 @@ export const wishes = sqliteTable('wishes', {
   projectId: text('project_id').references(() => projects.id, { onDelete: 'set null' }),
   createdAt: createdAt(),
 }, (t) => [index('wishes_household').on(t.householdId)])
+
+/** Articles d'une tâche, cochés un par un : une ligne chacun, pour que deux personnes cochent en même temps. */
+export const items = sqliteTable('items', {
+  id: id(),
+  taskId: text('task_id').notNull().references(() => tasks.id, { onDelete: 'cascade' }),
+  title: text('title').notNull(),
+  done: integer('done', { mode: 'boolean' }).notNull().default(false),
+  position: integer('position').notNull(),
+}, (t) => [index('items_task').on(t.taskId)])
 
 export const tasks = sqliteTable('tasks', {
   id: id(),

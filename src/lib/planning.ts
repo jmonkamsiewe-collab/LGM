@@ -137,6 +137,7 @@ export const METHOD = [
   'Trier : ce qui est important et urgent aujourd’hui ; ce qui est important mais pas urgent reçoit une date précise ; le reste est délégué, reporté ou proposé à l’abandon.',
   'Choisir 1 à 3 priorités, pas plus, reliées aux projets et aux échéances, puis les placer en premier.',
   'Mettre les priorités longues dans les heures de forme (peak), les petites tâches groupées aux heures creuses.',
+  'Compter les trajets entre les lieux, depuis le domicile ou la position actuelle, et regrouper les courses et démarches proches.',
   'Estimer large. Blocs de 90 min au plus, marge entre deux choses, pause protégée.',
   'Ne jamais dépasser budgetMinutes : le reste absorbe les imprévus.',
   'Répartir entre les adultes du foyer quand une tâche familiale peut être prise par l’autre.',

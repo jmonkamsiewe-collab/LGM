@@ -4,7 +4,7 @@ import { db, households, requests, snoozes, users } from '@/db'
 import { addDays, format, isDate, nowIn, startOfWeek, weekday } from '@/lib/dates'
 import { actorFor } from './actor'
 import { createRequest, listener, listRequests } from './requests'
-import { getHousehold, getRhythm, listMeals, listProjects, listRituals, listRoutines, listWishes, today, updateProject, updateWish, UserError, type Actor } from './service'
+import { addFact, getHousehold, getRhythm, listFacts, listMeals, listProjects, listRituals, listRoutines, listWishes, today, updateProject, updateWish, UserError, type Actor } from './service'
 
 /** Une information qui manque pour avancer. `input` : on y répond sur place ; sinon `href` mène au bon endroit. */
 export type Gap = { key: string; question: string; input?: 'date' | 'text' | 'member'; placeholder?: string; href?: string; action?: string }
@@ -14,8 +14,8 @@ export async function listGaps(actor: Actor): Promise<Gap[]> {
   const now = today(actor)
   // À partir du vendredi, on pense à la semaine suivante.
   const week = addDays(startOfWeek(now), weekday(now) >= 5 ? 7 : 0)
-  const [{ household, members }, projects, wishes, rituals, routines, { known }, meals, exchanges, later] = await Promise.all([
-    getHousehold(actor), listProjects(actor), listWishes(actor), listRituals(actor, 1), listRoutines(actor), getRhythm(actor), listMeals(actor, week, addDays(week, 6)), listRequests(actor),
+  const [{ household, members }, projects, wishes, rituals, routines, { known }, facts, meals, exchanges, later] = await Promise.all([
+    getHousehold(actor), listProjects(actor), listWishes(actor), listRituals(actor, 1), listRoutines(actor), getRhythm(actor), listFacts(actor), listMeals(actor, week, addDays(week, 6)), listRequests(actor),
     db.select({ key: snoozes.key }).from(snoozes).where(and(eq(snoozes.userId, actor.userId), gt(snoozes.until, Date.now()))),
   ])
   const active = projects.filter((p) => p.status === 'active')
@@ -45,6 +45,7 @@ export async function listGaps(actor: Actor): Promise<Gap[]> {
     }
   }
   if (!household.homeCity) gaps.push({ key: 'ville', question: 'Dans quelle ville habitez-vous ? Ça sert aux idées de sorties.', input: 'text', placeholder: 'Lyon' })
+  if (!facts.length) gaps.push({ key: 'contexte', question: 'Que dois-je savoir sur vous ? Budget, goûts, allergies, voiture ou transports.', input: 'text', placeholder: 'Une voiture, pas de porc…' })
   for (const w of wishes) {
     if (w.done || w.projectId) continue
     if (w.kind === 'gift' && !w.forMemberId) gaps.push({ key: `pour:${w.id}`, question: `« ${w.title} » : c’est un cadeau pour qui ?`, input: 'member' })
@@ -64,6 +65,7 @@ export async function answerGap(actor: Actor, key: string, raw: string) {
   if (kind === 'prix') return updateWish(actor, id, { price: z.string().max(60, 'Réponse trop longue').parse(value) })
   if (kind === 'pour') return updateWish(actor, id, { forMemberId: value })
   if (kind === 'ville') return void await db.update(households).set({ homeCity: value.slice(0, 120) }).where(eq(households.id, actor.householdId))
+  if (kind === 'contexte') return void await addFact(actor, { text: value.slice(0, 500), scope: 'family' })
   throw new UserError('Question inconnue.')
 }
 
