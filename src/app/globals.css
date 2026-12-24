@@ -257,3 +257,7 @@ form.stack + .panel { margin-top: 1.5rem; } .ask + section { margin-top: 1rem; }
 .answer-gap > .bare { display: flex; gap: .5rem; } .answer-gap input:not([type=hidden]), .answer-gap select { width: 11rem; min-width: 0; }
 .meals { display: grid; gap: .8rem; } .meals > div { display: grid; grid-template-columns: 6rem 1fr 1fr; gap: .5rem; align-items: center; }
 @media (max-width: 32rem) { .meals > div { grid-template-columns: 1fr 1fr; } .meals strong { grid-column: 1 / -1; } }
+.scope-tag { display: inline-block; padding: .05rem .5rem; border-radius: 99px; font: 650 .76rem/1.5 var(--text, inherit); font-family: inherit; color: var(--s); background: color-mix(in srgb, var(--s) 14%, var(--paper)); vertical-align: middle; }
+.scopes a[class] { color: var(--s); } .scopes a[class]::before { content: ''; display: inline-block; width: .55rem; height: .55rem; margin-right: .4rem; border-radius: 50%; background: currentColor; }
+.scopes a[class][aria-current] { background: var(--s); color: light-dark(#fff, #14191f); }
+.task[class*='scope-'], .project { box-shadow: inset 4px 0 0 var(--s); }

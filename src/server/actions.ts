@@ -225,7 +225,7 @@ export async function addTask(form: FormData) {
 export async function editTask(form: FormData) {
   return run(async (actor) => {
     await service.updateTask(actor, str(form, 'id'), service.taskInput.partial().parse({
-      title: str(form, 'title'), due: orNull(form, 'due'), assigneeId: orNull(form, 'assigneeId'), notes: str(form, 'notes'),
+      title: str(form, 'title'), due: orNull(form, 'due'), assigneeId: form.has('assigneeId') ? orNull(form, 'assigneeId') : undefined, notes: str(form, 'notes'), scope: str(form, 'scope') || undefined,
       projectId: form.has('projectId') ? orNull(form, 'projectId') : undefined,
     }))
   })

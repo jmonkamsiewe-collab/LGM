@@ -6,6 +6,7 @@ import { formatTime } from '@/lib/dates'
 import type { Row } from '@/lib/day'
 import { checkEvent, planTask } from '@/server/actions'
 import type { Member, TaskRow } from '@/server/service'
+import { ScopeTag } from './scope'
 import { Avatar, TaskItem } from './tasks'
 
 type EventItem = Extract<Row, { kind: 'event' }>['item']
@@ -21,7 +22,7 @@ export function EventCard({ item, people, day, today, clash }: { item: EventItem
           onChange={(e) => { const next = e.target.checked; start(async () => { setDone(next); await checkEvent(event.id, day, next) }) }} />
         <Link className="task-body" href={`/evenements/${event.id}${event.recurrence ? `?date=${item.date}` : ''}`}>
           <span className="task-title">{event.title}</span>
-          <span className="task-meta">{event.endTime && event.endDate === event.startDate && <span>Jusqu’à {formatTime(event.endTime)}</span>}{event.location && <span>{event.location}</span>}{clash && <span className="late">En même temps qu’autre chose</span>}</span>
+          <span className="task-meta"><ScopeTag scope={event.scope} />{event.endTime && event.endDate === event.startDate && <span>Jusqu’à {formatTime(event.endTime)}</span>}{event.location && <span>{event.location}</span>}{clash && <span className="late">En même temps qu’autre chose</span>}</span>
         </Link>
         <span className="who">{people.filter((p) => event.memberIds.includes(p.id)).map((p) => <Avatar key={p.id} person={p} />)}</span>
       </div></li>

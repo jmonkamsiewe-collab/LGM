@@ -7,6 +7,7 @@ import { addTask, deleteTask, editTask, planTask, savePlan, toggleTask } from '@
 import type { Member, TaskRow } from '@/server/service'
 import { ActionForm, Field, ScopeField } from './form'
 import { Icon } from './icons'
+import { ScopeTag } from './scope'
 
 type People = Pick<Member, 'id' | 'name' | 'color'>[]
 
@@ -41,6 +42,7 @@ export function TaskItem({ task, people, today, showEvent = true, showDue = true
         <button type="button" className="task-body" onClick={() => setEditing(!editing)} aria-expanded={editing}>
           <span className="task-title">{task.priority && task.plannedOn && <b className="star" aria-label="Priorité">★ </b>}{task.title}</span>
           <span className="task-meta">
+            {showProject && <ScopeTag scope={task.scope} />}
             {showDue && task.due && task.due !== day && <span className={late ? 'late' : ''}>{capitalize(relativeDay(task.due, today))}</span>}
             {!day && task.plannedOn && !done && <span>Prévu {relativeDay(task.plannedOn, today)}{task.plannedAt && ` à ${formatTime(task.plannedAt)}`}</span>}
             {day && task.minutes && <span>{task.minutes} min</span>}
@@ -60,6 +62,7 @@ export function TaskItem({ task, people, today, showEvent = true, showDue = true
               <Field label="Pour le"><input type="date" name="due" defaultValue={task.due ?? ''} /></Field>
               {task.scope === 'family' && <Field label="Qui"><Assignee people={people} value={task.assigneeId} /></Field>}
             </div>
+            {!task.projectId && !task.eventId && <div className="field"><span>Espace</span><ScopeField value={task.scope} /></div>}
             <Field label="Notes"><textarea name="notes" rows={2} defaultValue={task.notes} /></Field>
             <div className="row"><button className="button primary">Enregistrer</button>
               {task.eventId && <Link className="button" href={`/evenements/${task.eventId}`}>Voir l’événement</Link>}
@@ -103,7 +106,7 @@ export function TaskList(props: { tasks: TaskRow[] } & Shown) {
   return <ul className="tasks">{tasks.map((task) => <TaskItem key={task.id} task={task} {...rest} />)}</ul>
 }
 
-export function QuickTask({ people, due, day, project }: { people: People; due?: string; day?: string; project?: { id: string; scope: string } }) {
+export function QuickTask({ people, due, day, project, scope }: { scope?: string; people: People; due?: string; day?: string; project?: { id: string; scope: string } }) {
   const [more, setMore] = useState(false)
   return (
     <ActionForm action={addTask} reset className="quick">
@@ -112,7 +115,7 @@ export function QuickTask({ people, due, day, project }: { people: People; due?:
         <button className="button primary" aria-label="Ajouter la tâche"><Icon name="plus" /></button>
       </div>
       <div className="quick-more" hidden={!more}>
-        {project ? <><input type="hidden" name="projectId" value={project.id} /><input type="hidden" name="scope" value={project.scope} /></> : <ScopeField />}
+        {project ? <><input type="hidden" name="projectId" value={project.id} /><input type="hidden" name="scope" value={project.scope} /></> : <ScopeField value={scope} />}
         {day ? <><input type="hidden" name="plannedOn" value={day} /><input type="time" name="plannedAt" aria-label="Heure, facultative" /></> : <input type="date" name="due" defaultValue={due} aria-label="Pour le" />}
         {(!project || project.scope === 'family') && <Assignee people={people} />}
       </div>

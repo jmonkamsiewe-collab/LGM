@@ -7,7 +7,7 @@ import { describe } from '@/lib/recurrence'
 import * as service from './service'
 import { listGaps } from './proactive'
 import { notify } from './push'
-import { answerRequest, listRequests, requestText, serveEvents } from './requests'
+import { answerRequest, listRequests, projectBrief, requestText, serveEvents } from './requests'
 import { UserError, type Actor, type Occurrence, type TaskRow } from './service'
 
 const INSTRUCTIONS = `Maisonnée est l'agenda, les tâches et les rituels d'un foyer. Tu es l'assistant personnel de la personne connectée.
@@ -18,6 +18,7 @@ const INSTRUCTIONS = `Maisonnée est l'agenda, les tâches et les rituels d'un f
 - Pour organiser le temps, c'est Maisonnée qui fixe le cadre : get_day donne le rythme de la personne, la méthode à suivre, le temps disponible et la charge des jours suivants. Applique cette méthode, puis plan_day. Un plan qui ne respecte pas le cadre est refusé avec les raisons : corrige-le, ne contourne pas. Si le rythme n'est pas encore décrit, pose les questions et enregistre-le avec set_rhythm.
 - Pour un rituel (ex. un week-end par mois) : list_rituals, find_slots, propose 3 à 5 lieux réels adaptés aux enfants, à la saison, au budget et à la distance, enregistre-les avec save_ideas, puis plan_ritual quand la personne a choisi.
 - Pour décrire une routine : un create_event récurrent par activité, avec participants, horaires et préparatifs de la veille.
+- Quand la demande porte sur un projet précis, lis-le avec get_project et ne parle que de lui.
 - Un projet (achat, travaux, voyage, rentrée) regroupe des tâches. Avant d'en proposer les étapes, pose 2 à 4 questions s'il manque le budget, le délai ou les contraintes. Les étapes envoyées avec create_project, ou create_tasks et un projectId, sont des propositions : la personne les valide dans l'app. N'annonce jamais qu'elles sont ajoutées.
 - Une demande qui réclame plusieurs étapes devient un projet ; une simple question ou une tâche isolée, non.
 - Sois proactif, comme un assistant personnel humain : quand une information manque pour avancer sur une routine, un projet ou une envie, demande-la et propose des réponses. missingInfo dans get_overview liste ce qui bloque. Une ou deux questions à la fois, jamais deux fois la même.
@@ -157,10 +158,13 @@ export function buildServer(actor: Actor, grantId: string) {
   tool('plan_meals', 'write', 'Noter les repas', 'Enregistre des repas et ouvre, ou met à jour, le projet « Courses » de la semaine.', z.object({ meals: z.array(service.mealInput).min(1).max(42) }),
     async ({ meals }) => ({ shoppingProjects: (await service.planMeals(actor, meals)).map(({ projectId, week }) => ({ projectId, week })), next: 'Propose la liste de courses avec create_tasks et ce projectId.' }))
 
-  tool('list_requests', 'read', 'Lire les demandes de l’app', 'Demandes que la personne a écrites dans Maisonnée et qui attendent une réponse, avec les derniers échanges.', z.object({}), async () => {
-    const all = await listRequests(actor)
-    const view = (r: (typeof all)[number]) => ({ requestId: r.id, text: r.answer === null ? requestText(r) : r.text, projectId: r.projectId ?? undefined, at: new Date(r.createdAt).toISOString(), answer: r.answer ?? undefined })
-    return { pending: all.filter((r) => r.answer === null).map(view), recent: all.filter((r) => r.answer !== null).slice(-6).map(view) }
+  tool('list_requests', 'read', 'Lire les demandes de l’app', 'Demandes que la personne a écrites dans Maisonnée et qui attendent une réponse, avec les derniers échanges. Une demande liée à un projet contient ce projet en entier ; projectId limite la lecture à celui-ci.', z.object({ projectId: z.string().optional() }), async ({ projectId }) => {
+    const all = await listRequests(actor, projectId)
+    const view = async (r: (typeof all)[number]) => ({ requestId: r.id, text: r.answer === null ? await requestText(actor, r) : r.text, projectId: r.projectId ?? undefined, at: new Date(r.createdAt).toISOString(), answer: r.answer ?? undefined })
+    return {
+      pending: await Promise.all(all.filter((r) => r.answer === null).map(view)),
+      recent: await Promise.all(all.filter((r) => r.answer !== null).slice(-6).map(view)),
+    }
   })
 
   tool('answer_request', 'write', 'Répondre dans l’app', 'Affiche la réponse dans Maisonnée, une fois la demande traitée. Texte simple et court, sans Markdown.',
@@ -172,6 +176,8 @@ export function buildServer(actor: Actor, grantId: string) {
     })
 
   tool('list_projects', 'read', 'Consulter les projets', 'Projets avec leur avancement et la prochaine tâche.', z.object({}), async () => (await service.listProjects(actor)).map(project))
+
+  tool('get_project', 'read', 'Lire un projet', 'Un seul projet en entier : notes, étapes, propositions en attente et derniers échanges.', z.object({ projectId: z.string() }), ({ projectId }) => projectBrief(actor, projectId))
 
   tool('create_project', 'write', 'Créer un projet', 'Crée un projet. Les étapes éventuelles sont des propositions, que la personne valide ensuite dans l’app.',
     service.projectInput.extend({ steps: z.array(z.object({ title: z.string().trim().min(1).max(200), due: date.nullish() })).max(60).optional() }),

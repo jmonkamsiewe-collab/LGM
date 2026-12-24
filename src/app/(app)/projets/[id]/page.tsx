@@ -1,5 +1,6 @@
 import Link from 'next/link'
 import { ActionForm } from '@/components/form'
+import { ScopeTag } from '@/components/scope'
 import { ProjectForm } from '@/components/project-form'
 import { QuickTask, TaskList } from '@/components/tasks'
 import { ProjectComposer, Thread } from '@/components/thread'
@@ -22,6 +23,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
     <div className="narrow">
       <header className={`event-head scope-${project.scope}`}>
         <Link href="/projets" className="muted">Projets</Link>
+        <p><ScopeTag scope={project.scope} /></p>
         <h1>{project.title}</h1>
         {project.due && <p className={project.status === 'active' && project.due < now ? 'late' : ''}>Pour le {format(project.due, 'long')}</p>}
         {origin && <p><Link href={origin === 'repas' ? `/repas?semaine=${originId}` : `/evenements/${originId}`}>{origin === 'repas' ? 'Voir les repas' : 'Voir dans le calendrier'}</Link></p>}
@@ -51,7 +53,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
       </section>
       <section>
         <h2>Avec mon assistant</h2>
-        <Thread actor={actor} requests={requests.slice(-8)} inProject />
+        <Thread actor={actor} requests={requests.slice(-8)} project={project} />
         <ProjectComposer key={requests.length ? 'suite' : 'debut'} projectId={id} started={requests.length > 0} />
       </section>
       {done.length > 0 && <details className="panel"><summary>Étapes terminées <span className="count">{done.length}</span></summary><TaskList tasks={done} people={members} today={now} showProject={false} /></details>}

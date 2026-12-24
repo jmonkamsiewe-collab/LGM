@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { deleteWish, launchWish, saveWish, setWishDone, takeWish } from '@/server/actions'
 import type { Member, Wish } from '@/server/service'
 import { ActionForm, Field, ScopeField } from './form'
+import { ScopeTag } from './scope'
 
 export const KINDS = { buy: 'À acheter', gift: 'Idée cadeau', place: 'Lieu à découvrir', do: 'À faire' } as const
 
@@ -40,7 +41,7 @@ export function WishItem({ wish, people, me }: { wish: Wish; people: Member[]; m
         <button type="button" className="task-body" onClick={() => setOpen(!open)} aria-expanded={open}>
           <span className="task-title">{wish.title}</span>
           <span className="task-meta">
-            <span>{KINDS[wish.kind]}</span>{wish.forMemberId && <span>Pour {name(wish.forMemberId)}</span>}{wish.price && <span>{wish.price}</span>}
+            <ScopeTag scope={wish.scope} /><span>{KINDS[wish.kind]}</span>{wish.forMemberId && <span>Pour {name(wish.forMemberId)}</span>}{wish.price && <span>{wish.price}</span>}
             {wish.takenById && !done && <span className="taken">{mine ? 'Tu t’en occupes' : `${name(wish.takenById)} s’en occupe`}</span>}
           </span>
         </button>

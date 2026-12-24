@@ -2,6 +2,7 @@ import type { Metadata } from 'next'
 import Link from 'next/link'
 import { AgendaList } from '@/components/agenda'
 import { Icon } from '@/components/icons'
+import { parseScope, ScopeFilter } from '@/components/scope'
 import { TaskList } from '@/components/tasks'
 import { addDays, addMonths, capitalize, endOfMonth, format, formatTime, isDate, range, startOfMonth, startOfWeek } from '@/lib/dates'
 import { pageContext } from '@/server/page'
@@ -9,7 +10,7 @@ import { listOccurrences, listTasks } from '@/server/service'
 
 export const metadata: Metadata = { title: 'Calendrier' }
 
-type Search = { jour?: string; vue?: string; qui?: string }
+type Search = { jour?: string; vue?: string; qui?: string; espace?: string }
 
 export default async function CalendarPage({ searchParams }: { searchParams: Promise<Search> }) {
   const query = await searchParams
@@ -20,12 +21,13 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
   const from = startOfWeek(week ? day : startOfMonth(day))
   const to = week ? addDays(from, 6) : addDays(startOfWeek(endOfMonth(day)), 6)
   const [allItems, allTasks] = await Promise.all([listOccurrences(actor, from, to), listTasks(actor, { from, to })])
-  const items = person ? allItems.filter((o) => o.event.memberIds.includes(person.id)) : allItems
-  const tasks = person ? allTasks.filter((t) => t.assigneeId === person.id) : allTasks
+  const scope = parseScope(query.espace)
+  const items = allItems.filter(({ event: e }) => (!person || e.memberIds.includes(person.id)) && (!scope || e.scope === scope))
+  const tasks = allTasks.filter((t) => (!person || t.assigneeId === person.id) && (!scope || t.scope === scope))
 
   const href = (next: Search) => {
     const params = new URLSearchParams()
-    for (const [k, v] of Object.entries({ jour: day, vue: query.vue, qui: person?.id, ...next })) if (v) params.set(k, v)
+    for (const [k, v] of Object.entries({ jour: day, vue: query.vue, qui: person?.id, espace: scope, ...next })) if (v) params.set(k, v)
     return `/calendrier?${params}`
   }
   const move = (n: number) => (week ? addDays(day, 7 * n) : addMonths(startOfMonth(day), n))
@@ -45,6 +47,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
         </div>
       </header>
       <div className="filters">
+        <ScopeFilter value={scope} href={(espace) => href({ espace })} />
         <div className="tabs">
           <Link href={href({ vue: undefined })} aria-current={!week || undefined}>Mois</Link>
           <Link href={href({ vue: 'semaine' })} aria-current={week || undefined}>Semaine</Link>

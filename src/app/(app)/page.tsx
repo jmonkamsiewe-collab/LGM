@@ -3,6 +3,7 @@ import Link from 'next/link'
 import { EventCard, Timeline } from '@/components/day'
 import { Gaps } from '@/components/gaps'
 import { AskAssistant } from '@/components/form'
+import { parseScope, ScopeFilter } from '@/components/scope'
 import { QuickTask, TaskList } from '@/components/tasks'
 import { addDays, capitalize, diffDays, format, isDate, nowIn, range, relativeDay, startOfWeek } from '@/lib/dates'
 import { buildDay } from '@/lib/day'
@@ -14,22 +15,30 @@ import { getDay, getRhythm, listOccurrences, listRituals, listTasks } from '@/se
 
 export const metadata: Metadata = { title: 'Ma journée' }
 
-export default async function DayPage({ searchParams }: { searchParams: Promise<{ jour?: string; vue?: string }> }) {
-  const { jour, vue } = await searchParams
+export default async function DayPage({ searchParams }: { searchParams: Promise<{ jour?: string; vue?: string; espace?: string }> }) {
+  const { jour, vue, espace } = await searchParams
   const { actor, now, members } = await pageContext()
   const day = jour && isDate(jour) ? jour : now
   const everyone = vue === 'foyer'
   const [{ occurrences, tasks }, ahead, open, rituals, { rhythm }, gaps] = await Promise.all([
     getDay(actor, day, everyone), listOccurrences(actor, now, addDays(now, 60)), listTasks(actor, { status: 'open' }), listRituals(actor, 2), getRhythm(actor), day === now ? listGaps(actor) : [],
   ])
-  const { rows, allDay, toPlace } = buildDay(day, occurrences, tasks, nowIn(actor.timezone), rhythm)
+  const scope = parseScope(espace)
+  const inScope = (x: { scope: string }) => !scope || x.scope === scope
+  // Les moments libres tiennent compte de tout, même quand l'affichage est filtré.
+  const whole = buildDay(day, occurrences, tasks, nowIn(actor.timezone), rhythm)
   const load = dayLoad(day, occurrences, tasks, rhythm, nowIn(actor.timezone))
-  const total = occurrences.length + tasks.length
-  const done = occurrences.filter((o) => o.done).length + tasks.filter((t) => t.status === 'done').length
-  const priorities = tasks.filter((t) => t.priority && t.plannedOn === day)
-  const finished = tasks.filter((t) => t.status === 'done' && !(t.plannedOn === day && t.plannedAt) && !priorities.includes(t))
-  const href = (d: string, all = everyone) => {
-    const q = new URLSearchParams({ ...(d !== now && { jour: d }), ...(all && { vue: 'foyer' }) }).toString()
+  const rows = whole.rows.filter((r) => r.kind === 'event' ? inScope(r.item.event) : r.kind === 'task' ? inScope(r.item) : true)
+  const allDay = whole.allDay.filter((o) => inScope(o.event))
+  const toPlace = whole.toPlace.filter(inScope)
+  const shown = tasks.filter(inScope)
+  const agenda = occurrences.filter((o) => inScope(o.event))
+  const total = agenda.length + shown.length
+  const done = agenda.filter((o) => o.done).length + shown.filter((t) => t.status === 'done').length
+  const priorities = shown.filter((t) => t.priority && t.plannedOn === day)
+  const finished = shown.filter((t) => t.status === 'done' && !(t.plannedOn === day && t.plannedAt) && !priorities.includes(t))
+  const href = (d: string, all = everyone, s: string | undefined = scope) => {
+    const q = new URLSearchParams({ ...(d !== now && { jour: d }), ...(all && { vue: 'foyer' }), ...(s && { espace: s }) }).toString()
     return q ? `/?${q}` : '/'
   }
   // La période en cours est déjà dans les questions de l'app.
@@ -57,7 +66,7 @@ export default async function DayPage({ searchParams }: { searchParams: Promise<
         ))}
         <Link className="step" href={href(addDays(day, 7))} aria-label="Semaine suivante">›</Link>
       </nav>
-      <div className="filters"><div className="tabs">
+      <div className="filters"><ScopeFilter value={scope} href={(s) => href(day, everyone, s ?? '')} /><div className="tabs">
         <Link href={href(day, false)} aria-current={!everyone || undefined}>Moi</Link><Link href={href(day, true)} aria-current={everyone || undefined}>Tout le foyer</Link>
         {day !== now && <Link href={href(now)}>Revenir à aujourd’hui</Link>}
       </div></div>
@@ -80,7 +89,7 @@ export default async function DayPage({ searchParams }: { searchParams: Promise<
         <div>
           <section>
             <h2>À caser <span className="count">{toPlace.length}</span></h2>
-            <QuickTask key={day} people={members} day={day} />
+            <QuickTask key={day + scope} scope={scope} people={members} day={day} />
             {toPlace.length > 0 && !priorities.length && <p className="muted">Touche une tâche pour lui donner une heure ou en faire une priorité (3 au plus).</p>}
             {toPlace.length > 0 ? <TaskList tasks={toPlace} people={members} today={now} day={day} /> : <p className="muted">Tout a trouvé sa place.</p>}
           </section>

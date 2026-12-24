@@ -1,10 +1,10 @@
+import { SCOPES, type Scope } from '../lib/scopes'
 import type { Rhythm } from '@/lib/planning'
 import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
 import type { Recurrence } from '@/lib/recurrence'
 
 /** family : visible par tout le foyer. personal / work : visible par son seul propriétaire. */
-export const SCOPES = ['family', 'personal', 'work'] as const
-export type Scope = (typeof SCOPES)[number]
+export { SCOPES, type Scope }
 export const PROJECT_STATUS = ['active', 'paused', 'done'] as const
 export const WISH_KINDS = ['buy', 'gift', 'place', 'do'] as const
 

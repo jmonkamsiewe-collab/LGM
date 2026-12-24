@@ -6,7 +6,8 @@ import { and, asc, count, desc, eq, gt, isNull, lt, lte } from 'drizzle-orm'
 import { z } from 'zod'
 import { db, eventSubscriptions, oauthClients, oauthGrants, requests, users } from '@/db'
 import { newId, randomToken, sha256 } from './crypto'
-import { getProject, UserError, type Actor } from './service'
+import { actorFor } from './actor'
+import { getProject, listProjects, listTasks, UserError, type Actor } from './service'
 
 /**
  * Demandes écrites dans l'app et remises à l'assistant de la personne.
@@ -35,11 +36,32 @@ export async function listRequests(actor: Actor, projectId?: string): Promise<Re
 }
 
 /** Ce que lit l'assistant. La consigne part avec chaque demande : ses instructions générales peuvent dater. */
-export const requestText = (r: Request) => (r.auto ? `${r.text}
+export async function requestText(actor: Actor, r: Request) {
+  if (r.auto) return `${r.text}
 
-[Point automatique envoyé par Maisonnée. Comporte-toi en assistant personnel qui prend les devants : lis get_overview, choisis les 1 à 3 sujets les plus urgents, et réponds avec answer_request par un message court et chaleureux qui pose des questions précises, en proposant à chaque fois une ou deux réponses possibles. Signale aussi un conflit ou un oubli que tu remarques. Ne crée et ne modifie rien sans accord. Ne repose pas une question déjà posée dans les derniers échanges.]` : r.projectId ? `${r.text}
+[Point automatique envoyé par Maisonnée. Comporte-toi en assistant personnel qui prend les devants : lis get_overview, choisis les 1 à 3 sujets les plus urgents, et réponds avec answer_request par un message court et chaleureux qui pose des questions précises, en proposant à chaque fois une ou deux réponses possibles. Signale aussi un conflit ou un oubli que tu remarques. Ne crée et ne modifie rien sans accord. Ne repose pas une question déjà posée dans les derniers échanges.]`
+  // Le projet a pu être supprimé ou rendu privé depuis.
+  const content = r.projectId && await projectBrief(actor, r.projectId).catch(() => null)
+  if (!content) return r.text
+  return `${r.text}
 
-[Demande liée au projet ${r.projectId}, déjà créé dans Maisonnée : list_projects donne ses notes, n'en crée pas un autre. S'il te manque une information importante (budget, délai, contraintes, goûts), pose d'abord 2 à 4 questions avec answer_request, sans proposer d'étapes. Sinon, cherche ce qu'il faut savoir, puis propose des étapes concrètes et datées avec create_tasks et ce projectId. Elles restent des propositions tant que la personne ne les a pas validées dans l'app. Une nouvelle liste remplace la précédente : redonne-la complète. Ajuste le titre et les notes avec update_project si utile, et termine par answer_request.]` : r.text)
+[Cette demande concerne UN SEUL projet, déjà créé dans Maisonnée. Le voici en entier : inutile de lister les projets, et ne parle pas des autres.
+${JSON.stringify(content)}
+Ne crée pas un autre projet. S'il te manque une information importante (budget, délai, contraintes, goûts), pose d'abord 2 à 4 questions avec answer_request, sans proposer d'étapes. Sinon, cherche ce qu'il faut savoir, puis propose des étapes concrètes et datées avec create_tasks et projectId ${r.projectId}. Elles restent des propositions tant que la personne ne les a pas validées dans l'app. Une nouvelle liste remplace la précédente : redonne-la complète. Ajuste le titre et les notes avec update_project si utile, et termine par answer_request avec requestId ${r.id}.]`
+}
+
+/** Tout ce qu'il faut savoir d'un projet, avec les derniers échanges de la personne à son sujet. */
+export async function projectBrief(actor: Actor, projectId: string) {
+  const project = await getProject(actor, projectId)
+  const [tasks, all, exchanges] = await Promise.all([listTasks(actor, { projectId }), listProjects(actor), listRequests(actor, projectId)])
+  const step = (t: { title: string; due: string | null }) => ({ title: t.title, due: t.due ?? undefined })
+  return {
+    projectId, title: project.title, notes: project.notes || undefined, due: project.due ?? undefined, scope: project.scope, status: project.status,
+    openSteps: tasks.filter((t) => t.status === 'open').map(step), doneSteps: tasks.filter((t) => t.status === 'done').map((t) => t.title),
+    proposedSteps: all.find((p) => p.id === projectId)?.proposed.map(step),
+    previousExchanges: exchanges.filter((r) => r.answer !== null).slice(-5).map((r) => ({ person: r.text, you: r.answer })),
+  }
+}
 
 /** Vérifie qu'une demande peut partir, avant de créer ce qui l'accompagne. */
 export async function checkRequest(actor: Actor, raw: string) {
@@ -132,11 +154,13 @@ export async function deliverRequests(userId?: string) {
     if (!subs.length) continue
     let attempts = request.attempts + 1
     let accepted = false
+    const actor = await actorFor(request.userId)
+    const text = actor ? await requestText(actor, request) : request.text
     for (const { sub } of subs) {
       const secrets = [sub.secret, ...(sub.previousSecret && sub.previousUntil > Date.now() ? [sub.previousSecret] : [])]
       const eventId = `evt_${request.id}`
       const outcome = await post(sub, secrets, eventId, {
-        eventId, name: EVENT, timestamp: new Date(request.createdAt).toISOString(), data: { request_id: request.id, text: requestText(request) }, cursor: null,
+        eventId, name: EVENT, timestamp: new Date(request.createdAt).toISOString(), data: { request_id: request.id, text }, cursor: null,
       }).catch(() => ({ error: 'connection_refused' as const }))
       accepted = 'status' in outcome && outcome.status >= 200 && outcome.status < 300
       if (accepted) break
