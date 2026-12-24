@@ -4,6 +4,9 @@ const config: NextConfig = {
   serverExternalPackages: ['@libsql/client', 'libsql'],
   async headers() {
     return [{
+      source: '/sw.js',
+      headers: [{ key: 'Cache-Control', value: 'no-cache' }],
+    }, {
       source: '/:path*',
       headers: [
         { key: 'X-Frame-Options', value: 'DENY' },

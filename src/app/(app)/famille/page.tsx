@@ -1,10 +1,13 @@
 import type { Metadata } from 'next'
 import { ActionForm, Field, InviteLink } from '@/components/form'
+import { Reminders } from '@/components/reminders'
 import { Avatar } from '@/components/tasks'
-import { addChild, editHousehold, editMember, invite, logOut } from '@/server/actions'
+import { offsetLabel } from '@/lib/prep'
+import { addChild, deleteTemplate, editHousehold, editMember, invite, logOut } from '@/server/actions'
 import { COLORS } from '@/server/auth'
 import { pageContext } from '@/server/page'
-import type { Member } from '@/server/service'
+import { getPrefs, publicKey } from '@/server/push'
+import { listTemplates, type Member } from '@/server/service'
 
 export const metadata: Metadata = { title: 'Foyer' }
 
@@ -22,10 +25,15 @@ function MemberFields({ member, color }: { member?: Member; color: string }) {
 }
 
 export default async function FamilyPage() {
-  const { household, members } = await pageContext()
+  const { actor, household, members } = await pageContext()
+  const [prefs, vapid, templates] = await Promise.all([getPrefs(actor), publicKey(), listTemplates(actor)])
   return (
     <div className="narrow">
       <header className="page-head"><h1>{household.name}</h1><ActionForm action={logOut}><button className="button">Se déconnecter</button></ActionForm></header>
+      <section>
+        <h2>Mes rappels</h2>
+        <Reminders prefs={prefs} vapid={vapid} />
+      </section>
       <section>
         <h2>Membres</h2>
         {members.map((m) => (
@@ -42,6 +50,17 @@ export default async function FamilyPage() {
         <h2>Inviter un adulte</h2>
         <p className="muted">Il aura son compte, son espace privé, et partagera l’espace famille.</p>
         <InviteLink action={invite} />
+      </section>
+      <section>
+        <h2>Nos modèles de préparatifs</h2>
+        {!templates.length && <p className="muted">Aucun pour l’instant. Depuis un événement, « Gérer les étapes » permet de garder sa liste comme modèle.</p>}
+        {templates.map((t) => (
+          <details className="panel" key={t.id}>
+            <summary>{t.name} <small>{t.steps.length} étape{t.steps.length > 1 ? 's' : ''}</small></summary>
+            <ul className="picks">{t.steps.map((s) => <li key={s.title}><span>{s.title}</span> <em>{offsetLabel(s.daysBefore)}</em></li>)}</ul>
+            <ActionForm action={deleteTemplate} confirm={`Supprimer le modèle « ${t.name} » ?`}><input type="hidden" name="id" value={t.id} /><button className="link danger">Supprimer le modèle</button></ActionForm>
+          </details>
+        ))}
       </section>
       <section>
         <h2>Réglages</h2>

@@ -1,4 +1,4 @@
-import { index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
+import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
 import type { Recurrence } from '@/lib/recurrence'
 
 /** family : visible par tout le foyer. personal / work : visible par son seul propriétaire. */
@@ -32,6 +32,10 @@ export const users = sqliteTable('users', {
   memberId: text('member_id').notNull().references(() => members.id),
   email: text('email').notNull().unique(),
   passwordHash: text('password_hash').notNull(),
+  /** Rappels : heures locales, nul ou 0 = désactivé. */
+  morningAt: text('morning_at').default('07:30'),
+  eveningAt: text('evening_at').default('20:00'),
+  beforeMinutes: integer('before_minutes').notNull().default(30),
   createdAt: createdAt(),
 })
 
@@ -40,6 +44,34 @@ export const sessions = sqliteTable('sessions', {
   userId: text('user_id').notNull().references(() => users.id),
   expiresAt: integer('expires_at').notNull(),
 })
+
+/** Appareil qui reçoit les rappels. Lié à une session : se déconnecter les coupe. */
+export const pushDevices = sqliteTable('push_devices', {
+  endpoint: text('endpoint').primaryKey(),
+  userId: text('user_id').notNull().references(() => users.id),
+  sessionHash: text('session_hash').notNull(),
+  p256dh: text('p256dh').notNull(),
+  auth: text('auth').notNull(),
+  createdAt: createdAt(),
+}, (t) => [index('push_user').on(t.userId)])
+
+/** Rappels déjà partis, pour ne jamais envoyer deux fois le même. */
+export const sentReminders = sqliteTable('sent_reminders', {
+  userId: text('user_id').notNull().references(() => users.id),
+  key: text('key').notNull(),
+  sentAt: integer('sent_at').notNull(),
+}, (t) => [primaryKey({ columns: [t.userId, t.key] })])
+
+export const settings = sqliteTable('settings', { key: text('key').primaryKey(), value: text('value').notNull() })
+
+/** Listes de préparatifs propres au foyer. */
+export const templates = sqliteTable('templates', {
+  id: id(),
+  householdId: text('household_id').notNull().references(() => households.id),
+  name: text('name').notNull(),
+  steps: text('steps', { mode: 'json' }).$type<{ title: string; daysBefore: number }[]>().notNull(),
+  createdAt: createdAt(),
+}, (t) => [uniqueIndex('templates_name').on(t.householdId, t.name)])
 
 export const invites = sqliteTable('invites', {
   tokenHash: text('token_hash').primaryKey(),

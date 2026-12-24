@@ -5,8 +5,10 @@ import { headers } from 'next/headers'
 import { redirect } from 'next/navigation'
 import { z, ZodError } from 'zod'
 import { isTimezone } from '@/lib/dates'
+import { firstDay } from '@/lib/routine'
 import * as auth from './auth'
 import * as oauth from './oauth'
+import * as push from './push'
 import * as service from './service'
 import { UserError, type Actor } from './service'
 
@@ -128,6 +130,82 @@ export async function addStep(form: FormData) {
 
 export async function removeStep(form: FormData) {
   return run((actor) => service.removeStep(actor, str(form, 'id')))
+}
+
+/* Routine et modèles */
+
+export async function addRoutine(form: FormData) {
+  return run(async (actor) => {
+    const days = form.getAll('byWeekday').map(Number)
+    if (!days.length) return { error: 'Choisis au moins un jour.' }
+    const input = service.eventInput.parse({
+      title: str(form, 'title'), scope: str(form, 'scope'), startDate: firstDay(service.today(actor), days),
+      startTime: orNull(form, 'startTime'), endTime: orNull(form, 'endTime'), memberIds: form.getAll('memberIds').map(String),
+      recurrence: { freq: 'weekly', interval: Number(str(form, 'interval')) || 1, byWeekday: days },
+    })
+    const steps = z.array(service.stepInput).max(10, 'Dix préparatifs maximum')
+      .parse(str(form, 'eve').split(',').map((s) => s.trim()).filter(Boolean).map((title) => ({ title, daysBefore: 1 })))
+    await service.createEvent(actor, input, { steps })
+  })
+}
+
+export async function pauseRoutines(form: FormData) {
+  return run(async (actor) => {
+    const ids = form.getAll('ids').map(String)
+    if (!ids.length) return { error: 'Choisis au moins une routine.' }
+    const { startDate: from, endDate: to } = service.eventInput.pick({ startDate: true }).extend({ endDate: service.eventInput.shape.startDate })
+      .parse({ startDate: str(form, 'from'), endDate: str(form, 'to') })
+    if (!(await service.pauseRoutines(actor, ids, from, to))) return { error: 'Ces routines n’ont aucune date sur cette période.' }
+  })
+}
+
+export async function resumeRoutine(form: FormData) {
+  return run((actor) => service.resumeRoutine(actor, str(form, 'id')))
+}
+
+export async function saveTemplate(form: FormData) {
+  return run((actor) => service.saveTemplate(actor, str(form, 'id'), z.string().min(1, 'Donne un nom au modèle').max(60).parse(str(form, 'name'))))
+}
+
+export async function deleteTemplate(form: FormData) {
+  return run((actor) => service.deleteTemplate(actor, str(form, 'id')))
+}
+
+/* Rappels */
+
+export async function keepAlive(endpoint: string | null) {
+  const session = await auth.keepSession()
+  if (session && endpoint) await push.refreshDevice(session, String(endpoint))
+}
+
+export async function enableReminders(device: { endpoint: string; keys: { p256dh: string; auth: string } }) {
+  return guard(async () => {
+    const session = await auth.keepSession()
+    if (!session) redirect('/connexion')
+    await push.addDevice(session, device)
+    revalidatePath('/famille')
+  })
+}
+
+export async function disableReminders(endpoint: string) {
+  return run(async (actor) => { await push.removeDevice(actor, String(endpoint)) })
+}
+
+export async function saveReminders(form: FormData) {
+  return run(async (actor) => {
+    const time = service.eventInput.shape.startTime
+    await push.savePrefs(actor, {
+      morningAt: time.parse(orNull(form, 'morningAt')) ?? null, eveningAt: time.parse(orNull(form, 'eveningAt')) ?? null,
+      beforeMinutes: z.number().int().min(0).max(1440).parse(Number(str(form, 'beforeMinutes'))),
+    })
+  })
+}
+
+export async function testReminder() {
+  return run(async (actor) => {
+    const sent = await push.notify(actor.userId, { title: 'Maisonnée', body: 'Les rappels fonctionnent sur cet appareil.', url: '/', tag: 'test' })
+    if (!sent) return { error: 'Aucun appareil n’a pu être joint. Désactive puis réactive les rappels.' }
+  })
 }
 
 /* Tâches */

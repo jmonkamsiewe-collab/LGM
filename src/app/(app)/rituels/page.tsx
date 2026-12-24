@@ -3,13 +3,13 @@ import Link from 'next/link'
 import { RitualForm } from '@/components/ritual-form'
 import { cadence } from '@/lib/rituals'
 import { pageContext } from '@/server/page'
-import { listRituals } from '@/server/service'
+import { listRituals, templateOptions } from '@/server/service'
 
 export const metadata: Metadata = { title: 'Rituels' }
 
 export default async function RitualsPage() {
   const { actor } = await pageContext()
-  const rituals = await listRituals(actor)
+  const [rituals, templates] = await Promise.all([listRituals(actor), templateOptions(actor)])
   return (
     <div className="narrow">
       <header className="page-head"><div><h1>Rituels</h1><p className="muted">Ce que vous voulez faire régulièrement, sans date fixe. L’app repère quand il en manque un.</p></div></header>
@@ -25,7 +25,7 @@ export default async function RitualsPage() {
           </li>
         ))}
       </ul>
-      <details className="panel" open={!rituals.length}><summary>Nouveau rituel</summary><RitualForm /></details>
+      <details className="panel" open={!rituals.length}><summary>Nouveau rituel</summary><RitualForm templates={templates} /></details>
     </div>
   )
 }

@@ -2,13 +2,35 @@
 
 import { useState } from 'react'
 import { weekday } from '@/lib/dates'
-import { offsetLabel, TEMPLATES, type Step } from '@/lib/prep'
+import { offsetLabel } from '@/lib/prep'
 import { addSteps, saveEvent } from '@/server/actions'
-import type { Event, Member } from '@/server/service'
+import type { Event, Member, TemplateOption } from '@/server/service'
 import { ActionForm, Field, ScopeField } from './form'
 
 const DAYS = ['L', 'M', 'M', 'J', 'V', 'S', 'D']
 const DAY_NAMES = ['lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi', 'dimanche']
+
+export function Weekdays({ value }: { value: number[] }) {
+  return (
+    <div className="weekdays" role="group" aria-label="Jours de la semaine">
+      {DAYS.map((d, i) => (
+        <label key={i}><input type="checkbox" name="byWeekday" value={i + 1} aria-label={DAY_NAMES[i]} defaultChecked={value.includes(i + 1)} /><span>{d}</span></label>
+      ))}
+    </div>
+  )
+}
+
+export function PeopleField({ people, value }: { people: Member[]; value: string[] }) {
+  return (
+    <div className="people">
+      {people.map((p) => (
+        <label key={p.id} style={{ '--c': p.color } as React.CSSProperties}>
+          <input type="checkbox" name="memberIds" value={p.id} defaultChecked={value.includes(p.id)} /><span>{p.name}</span>
+        </label>
+      ))}
+    </div>
+  )
+}
 
 export function EventForm({ event, people, date, me }: { event?: Event; people: Member[]; date: string; me: string }) {
   const [allDay, setAllDay] = useState(event ? !event.startTime : false)
@@ -40,12 +62,7 @@ export function EventForm({ event, people, date, me }: { event?: Event; people: 
       {freq && (
         <div className="inset">
           {freq === 'weekly' && (
-            <div className="weekdays" role="group" aria-label="Jours de la semaine">
-              {DAYS.map((d, i) => (
-                <label key={i}><input type="checkbox" name="byWeekday" value={i + 1} aria-label={DAY_NAMES[i]}
-                  defaultChecked={rule?.byWeekday ? rule.byWeekday.includes(i + 1) : !!start && weekday(start) === i + 1} /><span>{d}</span></label>
-              ))}
-            </div>
+            <Weekdays value={rule?.byWeekday ?? (start ? [weekday(start)] : [])} />
           )}
           <div className="grid2">
             <Field label="Intervalle" hint="2 = une fois sur deux"><input type="number" name="interval" min={1} max={52} defaultValue={rule?.interval ?? 1} /></Field>
@@ -54,13 +71,7 @@ export function EventForm({ event, people, date, me }: { event?: Event; people: 
         </div>
       )}
       <div className="field"><span>Avec</span>
-        <div className="people">
-          {people.map((p) => (
-            <label key={p.id} style={{ '--c': p.color } as React.CSSProperties}>
-              <input type="checkbox" name="memberIds" value={p.id} defaultChecked={event ? event.memberIds.includes(p.id) : p.id === me} /><span>{p.name}</span>
-            </label>
-          ))}
-        </div>
+        <PeopleField people={people} value={event?.memberIds ?? [me]} />
       </div>
       <Field label="Lieu"><input name="location" defaultValue={event?.location} maxLength={300} /></Field>
       <Field label="Notes"><textarea name="notes" rows={3} defaultValue={event?.notes} /></Field>
@@ -69,20 +80,21 @@ export function EventForm({ event, people, date, me }: { event?: Event; people: 
   )
 }
 
-export function TemplatePicker({ eventId, initial, steps }: { eventId: string; initial: string; steps: Record<string, Step[]> }) {
+export function TemplatePicker({ eventId, initial, options }: { eventId: string; initial: string; options: TemplateOption[] }) {
   const [key, setKey] = useState(initial)
+  const chosen = options.find((o) => o.key === key)
   return (
     <ActionForm action={addSteps} className="stack">
       <input type="hidden" name="id" value={eventId} />
       <Field label="Partir d’un modèle">
         <select value={key} onChange={(e) => setKey(e.target.value)}>
           <option value="">Choisir…</option>
-          {Object.entries(TEMPLATES).map(([k, t]) => <option key={k} value={k}>{t.label}</option>)}
+          {options.map((o) => <option key={o.key} value={o.key}>{o.label}</option>)}
         </select>
       </Field>
-      {key && <>
+      {chosen && <>
         <ul className="picks" key={key}>
-          {steps[key].map((s) => (
+          {chosen.steps.map((s) => (
             <li key={s.title}><label className="check"><input type="checkbox" name="step" value={JSON.stringify(s)} defaultChecked /> <span>{s.title}</span> <em>{offsetLabel(s.daysBefore)}</em></label></li>
           ))}
         </ul>

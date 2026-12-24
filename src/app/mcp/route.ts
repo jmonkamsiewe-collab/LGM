@@ -1,5 +1,5 @@
 import { createMcpHandler } from '@modelcontextprotocol/server'
-import { actorFor } from '@/server/auth'
+import { actorFor } from '@/server/actor'
 import { buildServer } from '@/server/mcp'
 import { baseUrl, verifyAccess } from '@/server/oauth'
 import type { Actor } from '@/server/service'

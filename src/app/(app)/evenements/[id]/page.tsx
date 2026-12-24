@@ -4,12 +4,12 @@ import { ActionForm, AskAssistant, Field } from '@/components/form'
 import { Icon } from '@/components/icons'
 import { Avatar, TaskList } from '@/components/tasks'
 import { diffDays, format, formatSpan, formatTime } from '@/lib/dates'
-import { guessTemplate, offsetLabel, TEMPLATES, templateSteps } from '@/lib/prep'
+import { guessTemplate, offsetLabel } from '@/lib/prep'
 import { describe } from '@/lib/recurrence'
-import { addStep, deleteEvent, removeStep, skipOccurrence } from '@/server/actions'
+import { addStep, deleteEvent, removeStep, resumeRoutine, saveTemplate, skipOccurrence } from '@/server/actions'
 import { listGrants } from '@/server/oauth'
 import { orNotFound, pageContext } from '@/server/page'
-import { childAges, getEvent, listSteps, listTasks, type TaskRow } from '@/server/service'
+import { childAges, getEvent, listSteps, listTasks, templateOptions, type TaskRow } from '@/server/service'
 
 const SCOPE = { family: 'Famille', personal: 'Perso', work: 'Pro' }
 
@@ -45,7 +45,9 @@ export default async function EventPage({ params, searchParams }: { params: Prom
   const people = members.filter((m) => event.memberIds.includes(m.id))
   const left = diffDays(now, event.startDate)
   const ages = childAges(people, now)
-  const templates = Object.fromEntries(Object.keys(TEMPLATES).map((k) => [k, templateSteps(k, ages)]))
+  const options = await templateOptions(actor, ages)
+  const own = options.find((o) => o.label.toLowerCase() === event.title.toLowerCase())
+  const cancelled = event.exdates.filter((d) => d >= now).sort()
   const done = tasks.filter((t) => t.status === 'done').length
 
   return (
@@ -58,6 +60,12 @@ export default async function EventPage({ params, searchParams }: { params: Prom
         {event.location && <p>{event.location}</p>}
         <p className="who">{people.map((p) => <Avatar key={p.id} person={p} />)}</p>
         {event.notes && <p className="notes">{event.notes}</p>}
+        {event.recurrence && cancelled.length > 0 && (
+          <ActionForm action={resumeRoutine} className="paused">
+            <input type="hidden" name="id" value={id} />
+            <p>{cancelled.length === 1 ? `Annulé le ${format(cancelled[0], 'day')}.` : `En pause ${cancelled.length} fois entre le ${format(cancelled[0], 'day')} et le ${format(cancelled.at(-1)!, 'day')}.`} <button className="link">Rétablir</button></p>
+          </ActionForm>
+        )}
         <div className="row">
           <Link className="button" href={`/evenements/${id}/modifier`}>Modifier</Link>
           {event.recurrence && date && !event.exdates.includes(date) && (
@@ -85,7 +93,7 @@ export default async function EventPage({ params, searchParams }: { params: Prom
 
       <details className="panel" open={!steps.length}>
         <summary>Utiliser un modèle</summary>
-        <TemplatePicker eventId={id} initial={steps.length ? '' : guessTemplate(event.title)} steps={templates} />
+        <TemplatePicker eventId={id} initial={steps.length ? '' : own?.key ?? guessTemplate(event.title)} options={options} />
       </details>
       <details className="panel">
         <summary>Ajouter une étape</summary>
@@ -111,6 +119,13 @@ export default async function EventPage({ params, searchParams }: { params: Prom
                 <ActionForm action={removeStep}><input type="hidden" name="id" value={s.id} /><button className="link" aria-label={`Retirer : ${s.title}`}><Icon name="close" size={16} /></button></ActionForm></li>
             ))}
           </ul>
+          <ActionForm action={saveTemplate} reset className="stack">
+            <input type="hidden" name="id" value={id} />
+            <Field label="Garder cette liste comme modèle" hint="Partagé avec le foyer, réutilisable pour les événements et les rituels. Le même nom remplace l’ancien modèle.">
+              <input name="name" required maxLength={60} defaultValue={event.title} />
+            </Field>
+            <button className="button">Enregistrer le modèle</button>
+          </ActionForm>
         </details>
       )}
     </div>

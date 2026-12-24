@@ -208,3 +208,13 @@ fieldset:disabled .button { opacity: .6; }
 .ask-prompt { font-weight: 500; }
 @media (prefers-reduced-motion: no-preference) { .button, .agenda a, .cell { transition: background .15s, border-color .15s; } }
 form.stack + .panel { margin-top: 1.5rem; } .ask + section { margin-top: 1rem; }
+
+/* Routine et rappels */
+.starters { display: flex; flex-wrap: wrap; gap: .4rem; margin: .2rem 0 1.2rem; }
+.starters button { padding: .4rem .85rem; border-radius: 99px; border: 1.5px dashed var(--soft); background: none; font-weight: 600; font-size: .92rem; cursor: pointer; }
+.starters button[aria-pressed=true] { border: 1.5px solid var(--primary); background: var(--primary); color: var(--on-primary); }
+.routine-forms { margin-top: 1.5rem; }
+.routine-forms .panel + .button, .routine-forms .panel + .ask-panel { margin-top: 1rem; }
+.ok, .on { color: var(--ok); font-weight: 600; } .ok { margin-top: .8rem; } .on { margin-right: .5rem; }
+.reminders { margin-top: 1.2rem; }
+.picks em { white-space: normal; text-align: right; }

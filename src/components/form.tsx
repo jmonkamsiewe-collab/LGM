@@ -9,11 +9,14 @@ type Props = Omit<ComponentProps<'form'>, 'action'> & {
   reset?: boolean
   confirm?: string
   onDone?: () => void
+  /** Confirmation affichée après réussite, quand rien d'autre ne change à l'écran. */
+  done?: string
 }
 
 /** Formulaire qui garde la saisie en cas d'erreur et affiche le message du serveur. */
-export function ActionForm({ action, reset, confirm: question, onDone, children, ...props }: Props) {
+export function ActionForm({ action, reset, confirm: question, onDone, done, children, ...props }: Props) {
   const [error, setError] = useState<string>()
+  const [saved, setSaved] = useState(false)
   const [pending, start] = useTransition()
   const ref = useRef<HTMLFormElement>(null)
   return (
@@ -24,6 +27,7 @@ export function ActionForm({ action, reset, confirm: question, onDone, children,
         e.preventDefault()
         if (question && !window.confirm(question)) return
         const data = new FormData(e.currentTarget, (e.nativeEvent as SubmitEvent).submitter)
+        setSaved(false)
         start(async () => {
           try {
             const result = await action(data)
@@ -31,6 +35,7 @@ export function ActionForm({ action, reset, confirm: question, onDone, children,
             if (result?.error) return
             if (reset) ref.current?.reset()
             onDone?.()
+            setSaved(true)
           } catch (err) {
             if (String((err as { digest?: string }).digest).startsWith('NEXT_REDIRECT')) throw err
             setError('La connexion a échoué. Vérifie le réseau et réessaie.')
@@ -40,6 +45,7 @@ export function ActionForm({ action, reset, confirm: question, onDone, children,
     >
       <fieldset disabled={pending} className="bare">{children}</fieldset>
       {error && <p className="error" role="alert">{error}</p>}
+      {done && saved && !error && <p className="ok" role="status">{done}</p>}
     </form>
   )
 }

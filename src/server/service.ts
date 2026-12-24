@@ -1,8 +1,8 @@
 import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lte, ne, or, type SQL } from 'drizzle-orm'
 import { z } from 'zod'
-import { db, events, facts, households, members, prepSteps, rituals, SCOPES, suggestions, tasks, type Scope } from '@/db'
+import { db, events, facts, households, members, prepSteps, rituals, SCOPES, suggestions, tasks, templates, type Scope } from '@/db'
 import { addDays, diffDays, isDate, nowIn } from '@/lib/dates'
-import { dueDate, templateSteps } from '@/lib/prep'
+import { dueDate, TEMPLATES, templateSteps, type Step } from '@/lib/prep'
 import { occurrences } from '@/lib/recurrence'
 import { candidates, periods } from '@/lib/rituals'
 import { newId } from './crypto'
@@ -207,6 +207,38 @@ export async function skipOccurrence(actor: Actor, id: string, day: string) {
   await db.delete(tasks).where(and(eq(tasks.eventId, id), eq(tasks.occurrence, day), eq(tasks.status, 'open')))
 }
 
+/** Suspend des routines sur une période (vacances, arrêt) sans toucher au reste de la série. */
+export async function pauseRoutines(actor: Actor, ids: string[], from: string, to: string) {
+  if (to < from) throw new UserError('La fin de la pause est avant le début.')
+  if (diffDays(from, to) > 400) throw new UserError('Une pause dure 400 jours au maximum.')
+  let count = 0
+  for (const id of new Set(ids)) {
+    const event = await getEvent(actor, id)
+    if (!event.recurrence) throw new UserError(`« ${event.title} » ne se répète pas.`)
+    const days = occurrences(event, from, to).filter((d) => d >= from)
+    if (!days.length) continue
+    count += days.length
+    await db.update(events).set({ exdates: [...event.exdates, ...days] }).where(eq(events.id, id))
+    await db.delete(tasks).where(and(eq(tasks.eventId, id), inArray(tasks.occurrence, days), eq(tasks.status, 'open')))
+  }
+  return count
+}
+
+/** Rétablit toutes les dates annulées à venir. */
+export async function resumeRoutine(actor: Actor, id: string) {
+  const event = await getEvent(actor, id)
+  await db.update(events).set({ exdates: event.exdates.filter((d) => d < today(actor)) }).where(eq(events.id, id))
+  await syncPrep(actor)
+}
+
+/** Routines en cours, y compris celles qui sont en pause. */
+export async function listRoutines(actor: Actor) {
+  const rows = await db.select().from(events).where(and(visible(events, actor), isNotNull(events.recurrence)))
+  const now = today(actor)
+  return rows.filter((e) => !e.recurrence!.until || e.recurrence!.until >= now)
+    .sort((a, b) => (a.startTime ?? '').localeCompare(b.startTime ?? '') || a.title.localeCompare(b.title))
+}
+
 export async function deleteEvent(actor: Actor, id: string) {
   await getEvent(actor, id)
   await db.batch([
@@ -286,6 +318,38 @@ export async function syncPrep(actor: Actor) {
     visible(tasks, actor), eq(tasks.status, 'open'), isNotNull(tasks.prepStepId),
     ne(tasks.occurrence, 'once'), lte(tasks.occurrence, addDays(now, -1)), lte(tasks.due, addDays(now, -1)),
   ))
+}
+
+/* ---------- Modèles du foyer ---------- */
+
+const OWN = 'own:'
+export const listTemplates = (actor: Actor) =>
+  db.select().from(templates).where(eq(templates.householdId, actor.householdId)).orderBy(asc(templates.name))
+
+/** Enregistre les étapes d'un événement comme modèle ; un même nom remplace l'ancien. */
+export async function saveTemplate(actor: Actor, eventId: string, name: string) {
+  const steps = (await listSteps(actor, eventId)).map(({ title, daysBefore }) => ({ title, daysBefore }))
+  if (!steps.length) throw new UserError('Ajoute d’abord des étapes à cet événement.')
+  await db.insert(templates).values({ id: newId(), householdId: actor.householdId, name, steps })
+    .onConflictDoUpdate({ target: [templates.householdId, templates.name], set: { steps } })
+}
+
+export async function deleteTemplate(actor: Actor, id: string) {
+  await db.batch([
+    db.update(rituals).set({ template: '' }).where(and(eq(rituals.householdId, actor.householdId), eq(rituals.template, OWN + id))),
+    db.delete(templates).where(and(eq(templates.id, id), eq(templates.householdId, actor.householdId))),
+  ])
+}
+
+export type TemplateOption = { key: string; label: string; steps: Step[] }
+
+/** Modèles du foyer d'abord, puis ceux de l'app adaptés aux âges. */
+export async function templateOptions(actor: Actor, ages: number[] = []): Promise<TemplateOption[]> {
+  const own = await listTemplates(actor)
+  return [
+    ...own.map((t) => ({ key: OWN + t.id, label: t.name, steps: t.steps })),
+    ...Object.entries(TEMPLATES).map(([key, t]) => ({ key, label: t.label, steps: templateSteps(key, ages) })),
+  ]
 }
 
 /* ---------- Tâches ---------- */
@@ -448,8 +512,9 @@ export async function planRitual(actor: Actor, ritualId: string, input: { title:
   const { members: people } = await getHousehold(actor)
   const participants = ritual.scope === 'family' ? people : people.filter((m) => m.id === actor.memberId)
   const evening = ritual.slot === 'evening' ? { startTime: '19:30', endTime: '22:30' } : {}
+  const options = await templateOptions(actor, childAges(participants, today(actor)))
   return createEvent(actor, { ...input, ...evening, scope: ritual.scope, memberIds: participants.map((m) => m.id) }, {
-    ritualId, steps: templateSteps(ritual.template, childAges(participants, today(actor))),
+    ritualId, steps: options.find((o) => o.key === ritual.template)?.steps,
   })
 }
 

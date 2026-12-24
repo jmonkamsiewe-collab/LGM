@@ -8,6 +8,9 @@ L’organisateur du foyer : agenda, tâches, préparatifs et rituels, partagés 
 - **Calendrier** (mois, semaine) et **Tâches**, filtrables par personne.
 - **Préparatifs** : chaque événement peut avoir des étapes (J-21, J-7…), transformées en tâches datées. Délai court : elles sont resserrées. Événement déplacé : elles suivent. Routine : elles se recréent à chaque date.
 - **Rituels** : « un week-end par mois ». L’app repère les périodes sans rien de prévu, classe les dates libres, propose des idées et planifie avec les préparatifs.
+- **Routine** : la semaine type du foyer, avec saisie rapide, préparatifs de la veille et mise en pause pendant les vacances.
+- **Modèles du foyer** : la liste d’un événement peut devenir un modèle réutilisable.
+- **Rappels** sur téléphone et ordinateur : point du matin, préparatifs la veille au soir, alerte avant un événement. Chacun règle ses horaires.
 - **Assistant** : chacun relie son propre Claude, ChatGPT ou autre client MCP. Aucune clé API.
 
 ## Pourquoi un connecteur plutôt qu’un chat intégré
@@ -34,10 +37,17 @@ Il faut une adresse HTTPS publique pour utiliser l’app sur téléphone et reli
 
 1. Créer une base Turso, noter son adresse et un jeton.
 2. Importer ce dépôt dans Vercel.
-3. Renseigner `DATABASE_URL`, `DATABASE_AUTH_TOKEN`, `APP_URL` (l’adresse finale) et `SIGNUP_CODE` (voir `.env.example`).
+3. Renseigner `DATABASE_URL`, `DATABASE_AUTH_TOKEN`, `APP_URL` (l’adresse finale), `CRON_SECRET` (rappels) et `SIGNUP_CODE` (voir `.env.example`).
 4. Déployer. Les migrations s’appliquent pendant le build.
 
 Sur un serveur avec disque persistant, `npm run build` puis `npm start` suffisent, sans Turso.
+
+### Rappels
+
+- Sur Vercel, `vercel.json` déclare un passage tous les quarts d’heure (Vercel Schedules, en bêta, formule gratuite comprise). Un rappel peut donc arriver avec un quart d’heure de décalage, parfois un peu plus.
+- Sur un serveur classique, l’app s’en charge elle-même chaque minute, sans réglage.
+- Sur iPhone et iPad, les notifications ne marchent que si l’app est ajoutée à l’écran d’accueil et ouverte depuis son icône.
+- Se déconnecter d’un appareil y coupe les rappels.
 
 Mot de passe oublié : `npm run reset-password -- adresse@example.com`.
 
@@ -48,6 +58,7 @@ Mot de passe oublié : `npm run reset-password -- adresse@example.com`.
 | `src/lib` | Logique pure : dates, récurrences, préparatifs, rituels |
 | `src/server/service.ts` | Toutes les opérations et la règle de confidentialité, communes aux écrans et à l’assistant |
 | `src/server/mcp.ts`, `oauth.ts` | Connecteur pour les assistants |
+| `src/lib/reminders.ts`, `src/server/push.ts` | Choix des rappels à envoyer, puis envoi |
 | `src/app`, `src/components` | Écrans |
 | `src/db/schema.ts`, `drizzle/` | Modèle de données et migrations (`npm run db:generate` après un changement) |
 

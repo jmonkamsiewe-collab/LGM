@@ -4,20 +4,13 @@ import { redirect } from 'next/navigation'
 import { cache } from 'react'
 import { db, households, invites, loginAttempts, members, sessions, users } from '@/db'
 import { hashPassword, newId, randomToken, sha256, verifyPassword } from './crypto'
+import { actorFor } from './actor'
 import { UserError, type Actor } from './service'
 
 const COOKIE = 'maisonnee_session'
 const DAY = 86_400_000
 const SESSION_DAYS = 60
 export const COLORS = ['#d6532f', '#1c7c74', '#5b57c2', '#c08a10', '#b23a6b', '#3d7cc9', '#5f8a2b']
-
-export async function actorFor(userId: string): Promise<Actor | null> {
-  const [row] = await db.select({
-    userId: users.id, memberId: users.memberId, householdId: users.householdId, timezone: households.timezone, name: members.name,
-  }).from(users).innerJoin(households, eq(users.householdId, households.id)).innerJoin(members, eq(users.memberId, members.id))
-    .where(eq(users.id, userId))
-  return row ?? null
-}
 
 export const currentActor = cache(async () => {
   const token = (await cookies()).get(COOKIE)?.value
@@ -35,8 +28,28 @@ async function openSession(userId: string) {
   const expiresAt = Date.now() + SESSION_DAYS * DAY
   await db.delete(sessions).where(lte(sessions.expiresAt, Date.now()))
   await db.insert(sessions).values({ tokenHash: sha256(token), userId, expiresAt })
+  setCookie(await cookies(), token, expiresAt)
+}
+
+function setCookie(jar: Awaited<ReturnType<typeof cookies>>, token: string, expiresAt: number) {
   const secure = process.env.NODE_ENV === 'production' && !process.env.APP_URL?.startsWith('http://')
-  ;(await cookies()).set(COOKIE, token, { httpOnly: true, sameSite: 'lax', secure, path: '/', expires: new Date(expiresAt) })
+  jar.set(COOKIE, token, { httpOnly: true, sameSite: 'lax', secure, path: '/', expires: new Date(expiresAt) })
+}
+
+/** Prolonge la session d'un appareil utilisé régulièrement, sans quoi ses rappels s'arrêteraient. */
+export async function keepSession() {
+  const jar = await cookies()
+  const token = jar.get(COOKIE)?.value
+  if (!token) return null
+  const tokenHash = sha256(token)
+  const [session] = await db.select().from(sessions).where(and(eq(sessions.tokenHash, tokenHash), gt(sessions.expiresAt, Date.now())))
+  if (!session) return null
+  if (session.expiresAt - Date.now() < (SESSION_DAYS - 7) * DAY) {
+    const expiresAt = Date.now() + SESSION_DAYS * DAY
+    await db.update(sessions).set({ expiresAt }).where(eq(sessions.tokenHash, tokenHash))
+    setCookie(jar, token, expiresAt)
+  }
+  return { tokenHash, userId: session.userId }
 }
 
 export async function logOut() {

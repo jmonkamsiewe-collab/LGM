@@ -48,6 +48,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
         <div className="tabs">
           <Link href={href({ vue: undefined })} aria-current={!week || undefined}>Mois</Link>
           <Link href={href({ vue: 'semaine' })} aria-current={week || undefined}>Semaine</Link>
+          <Link href="/calendrier/routine">Routine</Link>
         </div>
         <div className="tabs">
           <Link href={href({ qui: undefined })} aria-current={!person || undefined}>Tous</Link>
