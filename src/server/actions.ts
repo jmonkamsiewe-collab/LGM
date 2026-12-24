@@ -214,6 +214,7 @@ export async function addTask(form: FormData) {
   return run(async (actor) => {
     await service.createTask(actor, service.taskInput.parse({
       title: str(form, 'title'), scope: str(form, 'scope'), due: orNull(form, 'due'), assigneeId: orNull(form, 'assigneeId'),
+      projectId: orNull(form, 'projectId'),
     }))
   })
 }
@@ -222,6 +223,7 @@ export async function editTask(form: FormData) {
   return run(async (actor) => {
     await service.updateTask(actor, str(form, 'id'), service.taskInput.partial().parse({
       title: str(form, 'title'), due: orNull(form, 'due'), assigneeId: orNull(form, 'assigneeId'), notes: str(form, 'notes'),
+      projectId: form.has('projectId') ? orNull(form, 'projectId') : undefined,
     }))
   })
 }
@@ -232,6 +234,56 @@ export async function toggleTask(id: string, done: boolean) {
 
 export async function deleteTask(form: FormData) {
   return run((actor) => service.deleteTask(actor, str(form, 'id')))
+}
+
+/* Projets */
+
+export async function saveProject(form: FormData) {
+  return run(async (actor) => {
+    const input = service.projectInput.parse({
+      title: str(form, 'title'), scope: str(form, 'scope'), notes: str(form, 'notes'), due: orNull(form, 'due'), status: str(form, 'status') || undefined,
+    })
+    const id = str(form, 'id')
+    if (id) return service.updateProject(actor, id, input)
+    const created = await service.createProject(actor, input)
+    revalidatePath('/', 'layout')
+    redirect(`/projets/${created}`)
+  })
+}
+
+export async function deleteProject(form: FormData) {
+  return run(async (actor) => {
+    await service.deleteProject(actor, str(form, 'id'))
+    revalidatePath('/', 'layout')
+    redirect('/projets')
+  })
+}
+
+/* Wishlist */
+
+export async function saveWish(form: FormData) {
+  return run(async (actor) => {
+    const url = str(form, 'url')
+    const input = service.wishInput.parse({
+      title: str(form, 'title'), scope: str(form, 'scope'), kind: str(form, 'kind'), forMemberId: orNull(form, 'forMemberId'),
+      url: url && !/^[a-z]+:/i.test(url) ? `https://${url}` : url, price: str(form, 'price'), notes: str(form, 'notes'),
+    })
+    const id = str(form, 'id')
+    if (id) await service.updateWish(actor, id, input)
+    else await service.createWish(actor, input)
+  })
+}
+
+export async function setWishDone(id: string, done: boolean) {
+  return run((actor) => service.updateWish(actor, id, { done: Boolean(done) }))
+}
+
+export async function takeWish(form: FormData) {
+  return run((actor) => service.takeWish(actor, str(form, 'id'), str(form, 'take') === '1'))
+}
+
+export async function deleteWish(form: FormData) {
+  return run((actor) => service.deleteWish(actor, str(form, 'id')))
 }
 
 /* Rituels */

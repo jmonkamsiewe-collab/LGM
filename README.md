@@ -10,6 +10,8 @@ L’organisateur du foyer : agenda, tâches, préparatifs et rituels, partagés 
 - **Rituels** : « un week-end par mois ». L’app repère les périodes sans rien de prévu, classe les dates libres, propose des idées et planifie avec les préparatifs.
 - **Routine** : la semaine type du foyer, avec saisie rapide, préparatifs de la veille et mise en pause pendant les vacances.
 - **Modèles du foyer** : la liste d’un événement peut devenir un modèle réutilisable.
+- **Projets** : un objectif, ses étapes et son avancement. Les étapes sont des tâches ordinaires.
+- **Wishlist** : achats, cadeaux, lieux et activités. « Je m’en occupe » reste caché à la personne concernée.
 - **Rappels** sur téléphone et ordinateur : point du matin, préparatifs la veille au soir, alerte avant un événement. Chacun règle ses horaires.
 - **Assistant** : chacun relie son propre Claude, ChatGPT ou autre client MCP. Aucune clé API.
 

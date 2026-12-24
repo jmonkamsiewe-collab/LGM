@@ -4,6 +4,8 @@ import type { Recurrence } from '@/lib/recurrence'
 /** family : visible par tout le foyer. personal / work : visible par son seul propriétaire. */
 export const SCOPES = ['family', 'personal', 'work'] as const
 export type Scope = (typeof SCOPES)[number]
+export const PROJECT_STATUS = ['active', 'paused', 'done'] as const
+export const WISH_KINDS = ['buy', 'gift', 'place', 'do'] as const
 
 const id = () => text('id').primaryKey()
 const createdAt = () => integer('created_at').notNull().$defaultFn(() => Date.now())
@@ -139,6 +141,37 @@ export const prepSteps = sqliteTable('prep_steps', {
   assigneeId: text('assignee_id').references(() => members.id),
 }, (t) => [index('prep_event').on(t.eventId)])
 
+/** Objectif à plusieurs étapes ; ses tâches ont toujours la même visibilité que lui. */
+export const projects = sqliteTable('projects', {
+  id: id(),
+  householdId: text('household_id').notNull().references(() => households.id),
+  ownerId: text('owner_id').notNull().references(() => members.id),
+  scope: text('scope', { enum: SCOPES }).notNull(),
+  title: text('title').notNull(),
+  notes: text('notes').notNull().default(''),
+  due: text('due'),
+  status: text('status', { enum: PROJECT_STATUS }).notNull().default('active'),
+  createdAt: createdAt(),
+}, (t) => [index('projects_household').on(t.householdId)])
+
+export const wishes = sqliteTable('wishes', {
+  id: id(),
+  householdId: text('household_id').notNull().references(() => households.id),
+  ownerId: text('owner_id').notNull().references(() => members.id),
+  scope: text('scope', { enum: SCOPES }).notNull(),
+  title: text('title').notNull(),
+  kind: text('kind', { enum: WISH_KINDS }).notNull(),
+  /** Pour qui ; nul = pour le foyer. */
+  forMemberId: text('for_member_id').references(() => members.id),
+  url: text('url').notNull().default(''),
+  price: text('price').notNull().default(''),
+  notes: text('notes').notNull().default(''),
+  /** Qui s'en occupe. Caché à la personne à qui l'envie est destinée. */
+  takenById: text('taken_by_id').references(() => members.id),
+  done: integer('done', { mode: 'boolean' }).notNull().default(false),
+  createdAt: createdAt(),
+}, (t) => [index('wishes_household').on(t.householdId)])
+
 export const tasks = sqliteTable('tasks', {
   id: id(),
   householdId: text('household_id').notNull().references(() => households.id),
@@ -152,6 +185,7 @@ export const tasks = sqliteTable('tasks', {
   completedOn: text('completed_on'),
   eventId: text('event_id').references(() => events.id, { onDelete: 'cascade' }),
   prepStepId: text('prep_step_id').references(() => prepSteps.id, { onDelete: 'cascade' }),
+  projectId: text('project_id').references(() => projects.id),
   /** Date de l'occurrence, ou « once » pour un événement ponctuel. */
   occurrence: text('occurrence'),
   createdAt: createdAt(),

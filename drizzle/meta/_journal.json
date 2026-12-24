@@ -15,6 +15,13 @@
       "when": 1798123564971,
       "tag": "0001_rappels_routine",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1798127728259,
+      "tag": "0002_projets_wishlist",
+      "breakpoints": true
     }
   ]
 }

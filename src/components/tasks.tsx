@@ -23,7 +23,9 @@ function Assignee({ people, value }: { people: People; value?: string | null }) 
   )
 }
 
-export function TaskItem({ task, people, today, showEvent = true, showDue = true }: { task: TaskRow; people: People; today: string; showEvent?: boolean; showDue?: boolean }) {
+type Shown = { people: People; today: string; showEvent?: boolean; showDue?: boolean; showProject?: boolean }
+
+export function TaskItem({ task, people, today, showEvent = true, showDue = true, showProject = true }: { task: TaskRow } & Shown) {
   const [, start] = useTransition()
   const [done, setDone] = useOptimistic(task.status === 'done')
   const [editing, setEditing] = useState(false)
@@ -41,6 +43,7 @@ export function TaskItem({ task, people, today, showEvent = true, showDue = true
           <span className="task-meta">
             {showDue && task.due && <span className={late ? 'late' : ''}>{capitalize(relativeDay(task.due, today))}</span>}
             {showEvent && task.eventTitle && <span>Pour {task.eventTitle}</span>}
+            {showProject && task.projectTitle && <span>Projet {task.projectTitle}</span>}
           </span>
         </button>
         {person && <Avatar person={person} />}
@@ -56,7 +59,8 @@ export function TaskItem({ task, people, today, showEvent = true, showDue = true
             </div>
             <Field label="Notes"><textarea name="notes" rows={2} defaultValue={task.notes} /></Field>
             <div className="row"><button className="button primary">Enregistrer</button>
-              {task.eventId && <Link className="button" href={`/evenements/${task.eventId}`}>Voir l’événement</Link>}</div>
+              {task.eventId && <Link className="button" href={`/evenements/${task.eventId}`}>Voir l’événement</Link>}
+              {showProject && task.projectId && <Link className="button" href={`/projets/${task.projectId}`}>Voir le projet</Link>}</div>
           </ActionForm>
           <ActionForm action={deleteTask}><input type="hidden" name="id" value={task.id} /><button className="link danger">Supprimer la tâche</button></ActionForm>
         </div>
@@ -65,12 +69,12 @@ export function TaskItem({ task, people, today, showEvent = true, showDue = true
   )
 }
 
-export function TaskList(props: { tasks: TaskRow[]; people: People; today: string; showEvent?: boolean; showDue?: boolean }) {
+export function TaskList(props: { tasks: TaskRow[] } & Shown) {
   const { tasks, ...rest } = props
   return <ul className="tasks">{tasks.map((task) => <TaskItem key={task.id} task={task} {...rest} />)}</ul>
 }
 
-export function QuickTask({ people, due }: { people: People; due?: string }) {
+export function QuickTask({ people, due, project }: { people: People; due?: string; project?: { id: string; scope: string } }) {
   const [more, setMore] = useState(false)
   return (
     <ActionForm action={addTask} reset className="quick">
@@ -79,9 +83,9 @@ export function QuickTask({ people, due }: { people: People; due?: string }) {
         <button className="button primary" aria-label="Ajouter la tâche"><Icon name="plus" /></button>
       </div>
       <div className="quick-more" hidden={!more}>
-        <ScopeField />
+        {project ? <><input type="hidden" name="projectId" value={project.id} /><input type="hidden" name="scope" value={project.scope} /></> : <ScopeField />}
         <input type="date" name="due" defaultValue={due} aria-label="Pour le" />
-        <Assignee people={people} />
+        {(!project || project.scope === 'family') && <Assignee people={people} />}
       </div>
     </ActionForm>
   )
