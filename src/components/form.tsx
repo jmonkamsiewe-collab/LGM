@@ -1,5 +1,6 @@
 'use client'
 
+import { askAssistant } from '@/server/actions'
 import { useRef, useState, useTransition, type ComponentProps, type ReactNode } from 'react'
 import type { Result } from '@/server/actions'
 
@@ -91,20 +92,13 @@ export function Copyable({ text, note }: { text: string; note?: string }) {
 }
 
 /** Demande prête à coller dans l'assistant personnel (Claude, ChatGPT…). */
-export function AskAssistant({ prompt, label, connected }: { prompt: string; label: string; connected: boolean }) {
-  const [open, setOpen] = useState(false)
-  const [copied, setCopied] = useState(false)
-  if (!open) return <button type="button" className="button ask" onClick={() => setOpen(true)}>{label}</button>
+/** Envoie une demande toute prête ; la réponse arrive sur la page Assistant. */
+export function AskAssistant({ prompt, label }: { prompt: string; label: string }) {
   return (
-    <div className="ask-panel">
-      <p className="ask-prompt">{prompt}</p>
-      {connected ? null : <p className="muted">Ton assistant n’est pas encore relié : <a href="/assistant">le connecter</a>.</p>}
-      <div className="row">
-        <button type="button" className="button primary" onClick={() => navigator.clipboard.writeText(prompt).then(() => setCopied(true), () => {})}>{copied ? 'Copié, colle-la dans ton assistant' : 'Copier la demande'}</button>
-        <a className="button" href="https://claude.ai/new" target="_blank" rel="noreferrer">Ouvrir Claude</a>
-        <a className="button" href="https://chatgpt.com/" target="_blank" rel="noreferrer">Ouvrir ChatGPT</a>
-      </div>
-    </div>
+    <ActionForm action={askAssistant}>
+      <input type="hidden" name="text" value={prompt} /><input type="hidden" name="open" value="1" />
+      <button className="button ask">{label}</button>
+    </ActionForm>
   )
 }
 

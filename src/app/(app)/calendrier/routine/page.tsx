@@ -6,7 +6,6 @@ import { Avatar } from '@/components/tasks'
 import { addDays, capitalize, format, formatTime, startOfWeek, weekday } from '@/lib/dates'
 import { describe } from '@/lib/recurrence'
 import { pauseRoutines } from '@/server/actions'
-import { listGrants } from '@/server/oauth'
 import { pageContext } from '@/server/page'
 import { listRoutines, type Event } from '@/server/service'
 
@@ -17,7 +16,7 @@ const daysOf = (e: Event) => (e.recurrence!.freq === 'daily' ? [1, 2, 3, 4, 5, 6
 
 export default async function RoutinePage() {
   const { actor, now, members } = await pageContext()
-  const [routines, grants] = await Promise.all([listRoutines(actor), listGrants(actor)])
+  const routines = await listRoutines(actor)
   const weekly = routines.filter(isWeekly)
   const others = routines.filter((e) => !isWeekly(e))
   const monday = startOfWeek(now)
@@ -57,8 +56,8 @@ export default async function RoutinePage() {
             </ActionForm>
           </details>
         )}
-        <AskAssistant connected={grants.length > 0} label="Décrire notre routine à mon assistant"
-          prompt="Avec Maisonnée, pose-moi des questions une par une sur notre routine (école, garde, travail, sport, repas, tâches de la maison, qui fait quoi), regarde ce qui existe déjà, puis crée les activités régulières avec leurs préparatifs de la veille. Montre-moi le résumé avant d’enregistrer." />
+        <AskAssistant label="Décrire notre routine à mon assistant"
+          prompt="Pose-moi des questions une par une sur notre routine (école, garde, travail, sport, repas, tâches de la maison, qui fait quoi), regarde ce qui existe déjà, puis crée les activités régulières avec leurs préparatifs de la veille. Montre-moi le résumé avant d’enregistrer." />
       </div>
     </>
   )

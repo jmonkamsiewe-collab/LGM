@@ -2,29 +2,78 @@ import type { Metadata } from 'next'
 import { headers } from 'next/headers'
 import { ActionForm, AskAssistant, Copyable, ScopeField } from '@/components/form'
 import { Icon } from '@/components/icons'
-import { addFact, deleteFact, revokeGrant } from '@/server/actions'
+import { AutoRefresh } from '@/components/requests'
+import { addFact, askAssistant, deleteFact, deleteRequest, revokeGrant } from '@/server/actions'
 import { baseUrl, listGrants } from '@/server/oauth'
 import { pageContext } from '@/server/page'
+import { listener, listRequests } from '@/server/requests'
 import { listFacts } from '@/server/service'
 
 export const metadata: Metadata = { title: 'Assistant' }
 
+const WATCH = 'Abonne-toi à l’événement request.created de Maisonnée. À chaque nouvelle demande, lis-la avec list_requests, traite-la avec les outils de Maisonnée, puis réponds avec answer_request. Je t’autorise à le faire sans me redemander, sauf pour supprimer. Commence par les demandes déjà en attente.'
+const NUDGE = 'Traite mes demandes en attente dans Maisonnée.'
+
 const ASKS = [
-  ['Faire le point du matin', 'Avec Maisonnée, fais-moi le point de la journée : ce qui est prévu, ce que je dois faire en priorité, et ce qu’il faut anticiper cette semaine.'],
-  ['Préparer ma semaine', 'Avec Maisonnée, prépare ma semaine : repère les journées trop chargées, les conflits et les tâches sans date, puis propose-moi un plan. Applique-le quand je l’ai validé.'],
-  ['Raconter ma routine', 'Avec Maisonnée, pose-moi des questions une par une sur ma routine et celle de la famille (école, travail, sport, repas, contraintes), puis crée les événements récurrents et mémorise l’essentiel.'],
+  ['Faire le point du matin', 'Fais-moi le point de la journée : ce qui est prévu, ce que je dois faire en priorité, et ce qu’il faut anticiper cette semaine.'],
+  ['Préparer ma semaine', 'Prépare ma semaine : repère les journées trop chargées, les conflits et les tâches sans date, puis propose-moi un plan. Applique-le quand je l’ai validé.'],
+  ['Raconter ma routine', 'Pose-moi des questions, quelques-unes à la fois, sur ma routine et celle de la famille (école, travail, sport, repas, contraintes), puis crée les événements récurrents et mémorise l’essentiel.'],
   ['Importer Google Agenda', 'Regarde mon Google Agenda sur les 60 prochains jours, compare avec Maisonnée et propose-moi les événements à y ajouter. Mets le professionnel en « work ». N’ajoute rien avant ma validation.'],
 ]
 
 export default async function AssistantPage() {
   const { actor } = await pageContext()
-  const [grants, facts, head] = await Promise.all([listGrants(actor), listFacts(actor), headers()])
+  const [grants, facts, requests, watcher, head] = await Promise.all([listGrants(actor), listFacts(actor), listRequests(actor), listener(actor), headers()])
   const url = `${baseUrl(head)}/mcp`
   const connected = grants.length > 0
+  const waiting = requests.some((r) => r.answer === null)
+  const thread = requests.slice(-10)
   const day = (ms: number) => new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium', timeZone: actor.timezone }).format(ms)
   return (
     <div className="narrow">
-      <header className="page-head"><div><h1>Assistant</h1><p className="muted">Chacun relie son propre Claude, ChatGPT ou autre. L’assistant lit et complète Maisonnée à ta demande, avec ton abonnement.</p></div></header>
+      <header className="page-head"><div><h1>Assistant</h1><p className="muted">Écris ici, ton propre assistant agit dans Maisonnée et te répond sur cette page.</p></div></header>
+
+      <section>
+        {thread.length > 0 && (
+          <ul className="thread">
+            {thread.map((r) => (
+              <li key={r.id}>
+                <p className="said">{r.text.replace(/ \((project|event|ritual)Id [^)]*\)/g, '')}</p>
+                {r.answer !== null ? <p className="answer">{r.answer}</p> : (
+                  <div className="state">
+                    <span>{r.deliveredAt ? `Transmise à ${watcher ?? 'ton assistant'}, réponse en attente` : watcher ? `Envoi à ${watcher}` : 'En attente de ton assistant'}</span>
+                    <ActionForm action={deleteRequest}><input type="hidden" name="id" value={r.id} /><button className="link">Annuler</button></ActionForm>
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+        {waiting && <AutoRefresh />}
+        {waiting && connected && (
+          <p className="row">
+            <a className="button" href={`https://chatgpt.com/?q=${encodeURIComponent(NUDGE)}`} target="_blank" rel="noreferrer">Traiter dans ChatGPT</a>
+            <a className="button" href={`https://claude.ai/new?q=${encodeURIComponent(NUDGE)}`} target="_blank" rel="noreferrer">Traiter dans Claude</a>
+          </p>
+        )}
+        <ActionForm action={askAssistant} reset className="stack">
+          <textarea name="text" rows={3} required maxLength={4000} aria-label="Ta demande" placeholder="Trouve-nous un week-end au calme en février et prépare la liste" />
+          <button className="button primary">Envoyer à mon assistant</button>
+        </ActionForm>
+      </section>
+
+      {connected && (
+        <details className="panel" open={!watcher}>
+          <summary>{watcher ? `${watcher} reçoit tes demandes automatiquement` : 'Recevoir les réponses automatiquement'}</summary>
+          <p>À faire une seule fois, dans ChatGPT sur ordinateur (chatgpt.com) :</p>
+          <ol>
+            <li>Dans les réglages, ouvre le connecteur Maisonnée et actualise-le, pour qu’il découvre les demandes.</li>
+            <li>Ouvre une nouvelle discussion avec Maisonnée activée et envoie ce message :</li>
+          </ol>
+          <Copyable text={WATCH} />
+          <p className="muted">Garde cette discussion : c’est elle qui traite tes demandes. Selon ta formule, ChatGPT peut ne pas proposer cette surveillance ou te demander de valider une action. Avec Claude, crée plutôt une tâche planifiée avec la consigne « {NUDGE} »</p>
+        </details>
+      )}
 
       <section>
         <h2>{connected ? 'Assistants reliés' : 'Relier mon assistant'}</h2>
@@ -50,7 +99,7 @@ export default async function AssistantPage() {
 
       <section>
         <h2>Demandes prêtes</h2>
-        <div className="asks">{ASKS.map(([label, prompt]) => <AskAssistant key={label} label={label} prompt={prompt} connected={connected} />)}</div>
+        <div className="asks">{ASKS.map(([label, prompt]) => <AskAssistant key={label} label={label} prompt={prompt} />)}</div>
       </section>
 
       <section>

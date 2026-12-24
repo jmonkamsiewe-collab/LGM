@@ -1,6 +1,6 @@
 import { siteUrl } from './site'
 import { and, desc, eq, gt } from 'drizzle-orm'
-import { db, oauthClients, oauthCodes, oauthGrants } from '@/db'
+import { db, eventSubscriptions, oauthClients, oauthCodes, oauthGrants } from '@/db'
 import { newId, randomToken, sha256 } from './crypto'
 import type { Actor } from './service'
 
@@ -132,5 +132,7 @@ export const listGrants = (actor: Actor) =>
     .from(oauthGrants).innerJoin(oauthClients, eq(oauthGrants.clientId, oauthClients.id))
     .where(and(eq(oauthGrants.userId, actor.userId), gt(oauthGrants.refreshExpiresAt, Date.now()))).orderBy(desc(oauthGrants.createdAt))
 
-export const revokeGrant = (actor: Actor, id: string) =>
-  db.delete(oauthGrants).where(and(eq(oauthGrants.id, id), eq(oauthGrants.userId, actor.userId)))
+export const revokeGrant = (actor: Actor, id: string) => db.batch([
+  db.delete(eventSubscriptions).where(and(eq(eventSubscriptions.grantId, id), eq(eventSubscriptions.userId, actor.userId))),
+  db.delete(oauthGrants).where(and(eq(oauthGrants.id, id), eq(oauthGrants.userId, actor.userId))),
+])

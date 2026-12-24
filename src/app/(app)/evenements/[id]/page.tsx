@@ -7,7 +7,6 @@ import { diffDays, format, formatSpan, formatTime } from '@/lib/dates'
 import { guessTemplate, offsetLabel } from '@/lib/prep'
 import { describe } from '@/lib/recurrence'
 import { addStep, deleteEvent, removeStep, resumeRoutine, saveTemplate, skipOccurrence } from '@/server/actions'
-import { listGrants } from '@/server/oauth'
 import { orNotFound, pageContext } from '@/server/page'
 import { childAges, getEvent, listSteps, listTasks, templateOptions, type TaskRow } from '@/server/service'
 
@@ -41,7 +40,7 @@ export default async function EventPage({ params, searchParams }: { params: Prom
   const { actor, now, members } = await pageContext()
   const event = await orNotFound(getEvent(actor, id))
   const tasks = await listTasks(actor, { eventId: id })
-  const [steps, grants] = await Promise.all([listSteps(actor, id), listGrants(actor)])
+  const steps = await listSteps(actor, id)
   const people = members.filter((m) => event.memberIds.includes(m.id))
   const left = diffDays(now, event.startDate)
   const ages = childAges(people, now)
@@ -88,8 +87,8 @@ export default async function EventPage({ params, searchParams }: { params: Prom
         {!steps.length && <p className="muted">Ajoute des étapes : chacune devient une tâche, datée à rebours de l’événement.</p>}
       </section>
 
-      <AskAssistant connected={grants.length > 0} label="Demander des préparatifs à mon assistant"
-        prompt={`Avec Maisonnée, regarde l’événement « ${event.title} » (eventId ${id}) et propose-moi une liste de préparatifs adaptée à notre foyer, à la saison et au lieu. Une fois que j’ai validé, ajoute-les à l’événement.`} />
+      <AskAssistant label="Demander des préparatifs à mon assistant"
+        prompt={`Regarde l’événement « ${event.title} » (eventId ${id}) et propose-moi une liste de préparatifs adaptée à notre foyer, à la saison et au lieu. Une fois que j’ai validé, ajoute-les à l’événement.`} />
 
       <details className="panel" open={!steps.length}>
         <summary>Utiliser un modèle</summary>

@@ -210,8 +210,11 @@ fieldset:disabled .button { opacity: .6; }
 .copyable { display: flex; flex-wrap: wrap; gap: .5rem; } .copyable input { flex: 1 1 14rem; width: auto; } .copyable small { width: 100%; }
 .asks { display: grid; gap: .5rem; } .asks > .button { justify-content: flex-start; }
 .ask { margin-bottom: .8rem; } .asks .ask { margin: 0; }
-.ask-panel { padding: 1rem; margin-bottom: 1rem; border-radius: var(--radius); background: color-mix(in srgb, var(--primary) 9%, var(--paper)); }
-.ask-prompt { font-weight: 500; }
+.thread { list-style: none; margin: 0 0 1rem; padding: 0; display: grid; gap: 1.1rem; }
+.thread li { display: grid; gap: .4rem; } .thread p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.thread .said { justify-self: end; max-width: 85%; padding: .6rem .9rem; border-radius: var(--radius); background: color-mix(in srgb, var(--primary) 12%, var(--paper)); }
+.thread .answer { justify-self: start; max-width: 92%; padding: .7rem .95rem; border-radius: var(--radius); background: var(--paper); }
+.thread .state { display: flex; flex-wrap: wrap; gap: .2rem 1rem; align-items: center; font-size: .88rem; color: var(--soft); }
 @media (prefers-reduced-motion: no-preference) { .button, .agenda a, .cell { transition: background .15s, border-color .15s; } }
 form.stack + .panel { margin-top: 1.5rem; } .ask + section { margin-top: 1rem; }
 
@@ -220,7 +223,7 @@ form.stack + .panel { margin-top: 1.5rem; } .ask + section { margin-top: 1rem; }
 .starters button { padding: .4rem .85rem; border-radius: 99px; border: 1.5px dashed var(--soft); background: none; font-weight: 600; font-size: .92rem; cursor: pointer; }
 .starters button[aria-pressed=true] { border: 1.5px solid var(--primary); background: var(--primary); color: var(--on-primary); }
 .routine-forms { margin-top: 1.5rem; }
-.routine-forms .panel + .button, .routine-forms .panel + .ask-panel { margin-top: 1rem; }
+.routine-forms .panel + .button { margin-top: 1rem; }
 .ok, .on { color: var(--ok); font-weight: 600; } .ok { margin-top: .8rem; } .on { margin-right: .5rem; }
 .reminders { margin-top: 1.2rem; }
 .picks em { white-space: normal; text-align: right; }

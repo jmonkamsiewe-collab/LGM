@@ -3,12 +3,14 @@
 import { revalidatePath } from 'next/cache'
 import { headers } from 'next/headers'
 import { redirect } from 'next/navigation'
+import { after } from 'next/server'
 import { z, ZodError } from 'zod'
 import { isTimezone } from '@/lib/dates'
 import { firstDay } from '@/lib/routine'
 import * as auth from './auth'
 import * as oauth from './oauth'
 import * as push from './push'
+import * as requests from './requests'
 import * as service from './service'
 import { UserError, type Actor } from './service'
 
@@ -361,6 +363,21 @@ export async function addFact(form: FormData) {
 
 export async function deleteFact(form: FormData) {
   return run(async (actor) => { await service.deleteFact(actor, str(form, 'id')) })
+}
+
+export async function askAssistant(form: FormData) {
+  return run(async (actor) => {
+    await requests.createRequest(actor, str(form, 'text'))
+    after(() => requests.deliverRequests(actor.userId).catch((error) => console.error('demande', error)))
+    if (str(form, 'open')) {
+      revalidatePath('/', 'layout')
+      redirect('/assistant')
+    }
+  })
+}
+
+export async function deleteRequest(form: FormData) {
+  return run((actor) => requests.deleteRequest(actor, str(form, 'id')))
 }
 
 export async function revokeGrant(form: FormData) {

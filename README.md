@@ -19,6 +19,8 @@ L’organisateur du foyer : agenda, tâches, préparatifs et rituels, partagés 
 
 Anthropic [n’autorise pas](https://code.claude.com/docs/en/legal-and-compliance) une app tierce à utiliser l’abonnement Claude de ses utilisateurs. Maisonnée fait donc l’inverse : elle expose un serveur MCP (`/mcp`, OAuth 2.1 avec PKCE) que chacun ajoute à son assistant. La conversation a lieu dans l’assistant, avec l’abonnement de la personne, et le résultat s’écrit dans l’app.
 
+Dans l’autre sens, la page Assistant garde les demandes écrites dans l’app. ChatGPT peut s’y abonner avec [MCP Events](https://developers.openai.com/plugins/build/mcp-events) : il est prévenu par un appel signé, agit avec les outils et répond avec `answer_request`. Ce protocole est récent et sa disponibilité dépend de la formule. Sans abonnement, un bouton ouvre l’assistant pour traiter les demandes en attente.
+
 L’assistant a exactement les droits de la personne connectée. L’accès se coupe depuis la page Assistant.
 
 ## Lancer en local
@@ -62,6 +64,7 @@ Mot de passe oublié : `npm run reset-password -- adresse@example.com`.
 | `src/lib` | Logique pure : dates, récurrences, préparatifs, rituels |
 | `src/server/service.ts` | Toutes les opérations et la règle de confidentialité, communes aux écrans et à l’assistant |
 | `src/server/mcp.ts`, `oauth.ts` | Connecteur pour les assistants |
+| `src/server/requests.ts` | Demandes écrites dans l’app et envoi à l’assistant abonné |
 | `src/lib/reminders.ts`, `src/server/push.ts` | Choix des rappels à envoyer, puis envoi |
 | `src/app`, `src/components` | Écrans |
 | `src/db/schema.ts`, `drizzle/` | Modèle de données et migrations (`npm run db:generate` après un changement) |

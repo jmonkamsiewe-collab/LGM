@@ -4,7 +4,9 @@ import { buildServer } from '@/server/mcp'
 import { baseUrl, verifyAccess } from '@/server/oauth'
 import type { Actor } from '@/server/service'
 
-const handler = createMcpHandler(({ authInfo }) => buildServer(authInfo!.extra!.actor as Actor), {
+export const maxDuration = 60
+
+const handler = createMcpHandler(({ authInfo }) => buildServer(authInfo!.extra!.actor as Actor, authInfo!.extra!.grantId as string), {
   onerror: (error) => console.error('mcp', error.message),
 })
 
@@ -19,7 +21,7 @@ async function handle(request: Request) {
       headers: { 'WWW-Authenticate': `Bearer ${token ? 'error="invalid_token", ' : ''}resource_metadata="${metadata}", scope="maisonnee"` },
     })
   }
-  return handler.fetch(request, { authInfo: { token, clientId: grant.clientId, scopes: ['maisonnee'], extra: { actor } } })
+  return handler.fetch(request, { authInfo: { token, clientId: grant.clientId, scopes: ['maisonnee'], extra: { actor, grantId: grant.id } } })
 }
 
 export { handle as GET, handle as POST, handle as DELETE }

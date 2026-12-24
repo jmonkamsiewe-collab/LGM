@@ -232,3 +232,31 @@ export const oauthGrants = sqliteTable('oauth_grants', {
   lastUsedAt: integer('last_used_at'),
   createdAt: createdAt(),
 })
+
+/** Demandes écrites dans l'app, traitées par l'assistant de la personne. Visibles d'elle seule. */
+export const requests = sqliteTable('requests', {
+  id: id(),
+  userId: text('user_id').notNull().references(() => users.id),
+  text: text('text').notNull(),
+  answer: text('answer'),
+  answeredAt: integer('answered_at'),
+  /** Transmise à l'assistant, qui a accusé réception. */
+  deliveredAt: integer('delivered_at'),
+  attempts: integer('attempts').notNull().default(0),
+  createdAt: createdAt(),
+}, (t) => [index('requests_user').on(t.userId, t.createdAt)])
+
+/** Assistants à prévenir d'une nouvelle demande (MCP Events). Le secret, fourni par l'assistant, sert à signer. */
+export const eventSubscriptions = sqliteTable('event_subscriptions', {
+  id: text('id').primaryKey(),
+  userId: text('user_id').notNull().references(() => users.id),
+  grantId: text('grant_id').notNull().references(() => oauthGrants.id, { onDelete: 'cascade' }),
+  name: text('name').notNull(),
+  url: text('url').notNull(),
+  secret: text('secret').notNull(),
+  previousSecret: text('previous_secret'),
+  previousUntil: integer('previous_until').notNull().default(0),
+  verifiedAt: integer('verified_at').notNull(),
+  expiresAt: integer('expires_at').notNull(),
+  createdAt: createdAt(),
+}, (t) => [index('event_subscriptions_user').on(t.userId)])
