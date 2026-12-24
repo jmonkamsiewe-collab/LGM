@@ -1,6 +1,6 @@
 import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lte, ne, or, type SQL } from 'drizzle-orm'
 import { z } from 'zod'
-import { db, events, facts, households, members, prepSteps, PROJECT_STATUS, projects, rituals, SCOPES, suggestions, tasks, templates, WISH_KINDS, wishes, type Scope } from '@/db'
+import { db, eventChecks, events, facts, households, members, prepSteps, PROJECT_STATUS, projects, rituals, SCOPES, suggestions, tasks, templates, WISH_KINDS, wishes, type Scope } from '@/db'
 import { addDays, diffDays, isDate, nowIn } from '@/lib/dates'
 import { dueDate, TEMPLATES, templateSteps, type Step } from '@/lib/prep'
 import { occurrences } from '@/lib/recurrence'
@@ -71,6 +71,10 @@ export const taskInput = z.object({
   assigneeId: z.string().nullish(),
   notes: text(4000).optional(),
   projectId: z.string().nullish().describe('Projet auquel rattacher la tâche ; elle prend alors sa visibilité'),
+  plannedOn: date.nullish().describe('Jour où la faire, distinct de due (date limite)'),
+  plannedAt: time.nullish().describe('Heure prévue ce jour-là, HH:MM'),
+  minutes: z.number().int().min(5).max(720).nullish().describe('Durée estimée'),
+  priority: z.boolean().optional().describe('Une des 3 priorités du jour'),
 })
 export type TaskInput = z.infer<typeof taskInput>
 
@@ -267,6 +271,7 @@ export async function deleteEvent(actor: Actor, id: string) {
   await db.batch([
     db.delete(tasks).where(eq(tasks.eventId, id)),
     db.delete(prepSteps).where(eq(prepSteps.eventId, id)),
+    db.delete(eventChecks).where(eq(eventChecks.eventId, id)),
     db.delete(events).where(eq(events.id, id)),
   ])
 }
@@ -406,10 +411,11 @@ export async function getTask(actor: Actor, id: string) {
 export async function createTask(actor: Actor, input: TaskInput) {
   await checkMembers(actor, [input.assigneeId])
   const scope = input.projectId ? (await getProject(actor, input.projectId)).scope : input.scope
+  const plan = await checkPlan(actor, null, input)
   const id = newId()
   await db.insert(tasks).values({
     id, householdId: actor.householdId, ownerId: actor.memberId, scope, title: input.title,
-    due: input.due ?? null, notes: input.notes ?? '', projectId: input.projectId ?? null,
+    due: input.due ?? null, notes: input.notes ?? '', projectId: input.projectId ?? null, minutes: input.minutes ?? null, ...plan,
     assigneeId: scope === 'family' ? input.assigneeId ?? null : actor.memberId,
   })
   return id
@@ -423,7 +429,21 @@ export async function updateTask(actor: Actor, id: string, input: Partial<TaskIn
   if (projectId && input.scope && input.scope !== scope) throw new UserError('Cette tâche suit la visibilité de son projet.')
   if (task.eventId && scope !== task.scope) throw new UserError('Cette tâche suit la visibilité de son événement.')
   if (scope !== 'family' && task.ownerId !== actor.memberId) throw new UserError('Seule la personne qui a créé la tâche peut la rendre privée.')
-  await db.update(tasks).set({ ...input, scope, ...(scope !== 'family' && { assigneeId: task.ownerId }) }).where(eq(tasks.id, id))
+  await db.update(tasks).set({ ...input, ...(await checkPlan(actor, task, input)), scope, ...(scope !== 'family' && { assigneeId: task.ownerId }) }).where(eq(tasks.id, id))
+}
+
+/** Sans jour prévu, ni heure ni priorité. Trois priorités par jour et par personne. */
+async function checkPlan(actor: Actor, task: Task | null, input: Partial<TaskInput>) {
+  const plannedOn = (input.plannedOn === undefined ? task?.plannedOn : input.plannedOn) ?? null
+  // L'heure prévue ne vaut que pour son jour.
+  const plannedAt = !plannedOn ? null : input.plannedAt !== undefined ? input.plannedAt : task?.plannedOn === plannedOn ? task.plannedAt : null
+  // Une tâche reportée à un autre jour n'y est plus prioritaire d'office.
+  const priority = plannedOn !== null && Boolean(input.priority ?? (task?.plannedOn === plannedOn && task.priority))
+  if (priority && !(task?.priority && task.plannedOn === plannedOn)) {
+    const others = await db.select({ id: tasks.id, assigneeId: tasks.assigneeId }).from(tasks).where(and(visible(tasks, actor), eq(tasks.plannedOn, plannedOn!), eq(tasks.priority, true), ne(tasks.status, 'skipped')))
+    if (others.filter((t) => t.id !== task?.id && isMine(actor, t)).length >= 3) throw new UserError('Trois priorités par jour au maximum. Retires-en une d’abord.')
+  }
+  return { plannedOn, plannedAt, priority }
 }
 
 export async function setTaskDone(actor: Actor, id: string, done: boolean) {
@@ -436,6 +456,45 @@ export async function deleteTask(actor: Actor, id: string) {
   // Un préparatif est écarté et non effacé, sinon il serait recréé au prochain passage.
   if (task.prepStepId) await db.update(tasks).set({ status: 'skipped' }).where(eq(tasks.id, id))
   else await db.delete(tasks).where(eq(tasks.id, id))
+}
+
+/* ---------- Ma journée ---------- */
+
+const isMine = (actor: Actor, task: Pick<Task, 'assigneeId'>) => !task.assigneeId || task.assigneeId === actor.memberId
+
+export type Day = { occurrences: (Occurrence & { done: boolean })[]; tasks: TaskRow[] }
+
+/** Tout ce qui compte pour un jour : agenda, tâches prévues, dues ou en retard. `everyone` inclut le reste du foyer. */
+export async function getDay(actor: Actor, day: string, everyone = false): Promise<Day> {
+  const now = today(actor)
+  const [occurrences, all, checks, { members: people }] = await Promise.all([
+    listOccurrences(actor, day, day), listTasks(actor), db.select().from(eventChecks).where(eq(eventChecks.day, day)), getHousehold(actor),
+  ])
+  const children = people.filter((m) => m.kind === 'child').map((m) => m.id)
+  const checked = new Set(checks.map((c) => c.eventId))
+  return {
+    occurrences: occurrences
+      .filter(({ event: e }) => everyone || e.memberIds.includes(actor.memberId) || e.memberIds.every((id) => children.includes(id)))
+      .map((o) => ({ ...o, done: checked.has(o.event.id) })),
+    tasks: all.filter((t) => (everyone || isMine(actor, t)) && (
+      t.plannedOn === day || (t.status === 'done' ? t.completedOn === day
+        : t.plannedOn && t.plannedOn >= now ? false
+          : day === now ? Boolean((t.due && t.due <= day) || t.plannedOn) : t.due === day)
+    )),
+  }
+}
+
+/** Place une tâche dans une journée. Une tâche familiale que personne n'a prise revient à qui la planifie. */
+export async function planTask(actor: Actor, id: string, plan: Pick<TaskInput, 'plannedOn' | 'plannedAt' | 'minutes' | 'priority'>) {
+  const task = await getTask(actor, id)
+  await updateTask(actor, id, { ...plan, ...(plan.plannedOn && !task.assigneeId && { assigneeId: actor.memberId }) })
+}
+
+export async function checkEvent(actor: Actor, id: string, day: string, done: boolean) {
+  const event = await getEvent(actor, id)
+  if (!occurrences(event, day, day).length) throw new UserError('Cet événement n’a pas lieu ce jour-là.')
+  if (done) await db.insert(eventChecks).values({ eventId: id, day }).onConflictDoNothing()
+  else await db.delete(eventChecks).where(and(eq(eventChecks.eventId, id), eq(eventChecks.day, day)))
 }
 
 /* ---------- Projets ---------- */

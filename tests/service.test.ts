@@ -141,3 +141,38 @@ test('wishlist : surprise gardée, un seul acheteur, liens sûrs', async () => {
   expect(s.wishInput.safeParse({ title: 'x', scope: 'family', kind: 'buy', url: 'javascript:alert(1)' }).success).toBe(false)
   expect(s.wishInput.safeParse({ title: 'x', scope: 'family', kind: 'buy', url: 'https://example.com/a' }).success).toBe(true)
 })
+
+test('ma journée : placer, reporter, prioriser, cocher', async () => {
+  const day = addDays(now, 3)
+  const titles = async (a: Actor, d: string, all = false) => (await s.getDay(a, d, all)).tasks.map((t) => t.title)
+  const id = await s.createTask(ana, { title: 'Impôts', scope: 'family', due: day })
+  expect(await titles(ben, day)).toContain('Impôts')
+  await s.planTask(ana, id, { plannedOn: day, plannedAt: '10:00', minutes: 45, priority: true })
+  expect(await s.getTask(ana, id)).toMatchObject({ assigneeId: 'ana', plannedAt: '10:00', minutes: 45, priority: true, due: day })
+  expect(await titles(ben, day)).not.toContain('Impôts')
+  expect(await titles(ben, day, true)).toContain('Impôts')
+  await expect(s.planTask(eve, id, { plannedOn: day })).rejects.toThrow('introuvable')
+
+  for (const t of ['b', 'c']) await s.createTask(ana, { title: t, scope: 'personal', plannedOn: day, priority: true })
+  await expect(s.createTask(ana, { title: 'd', scope: 'personal', plannedOn: day, priority: true })).rejects.toThrow('Trois priorités')
+  await s.createTask(ben, { title: 'e', scope: 'personal', plannedOn: day, priority: true })
+
+  await s.planTask(ana, id, { plannedOn: addDays(day, 1) })
+  expect(await s.getTask(ana, id)).toMatchObject({ plannedAt: null, priority: false, minutes: 45 })
+  await s.updateTask(ana, id, { title: 'Impôts 2' })
+  expect((await s.getTask(ana, id)).plannedOn).toBe(addDays(day, 1))
+  // Prévue un autre jour, une tâche en retard ne revient pas aujourd'hui ; prévue hier et pas faite, si.
+  await s.updateTask(ana, id, { due: now })
+  expect(await titles(ana, now)).not.toContain('Impôts 2')
+  await s.planTask(ana, id, { plannedOn: addDays(now, -1) })
+  expect(await titles(ana, now)).toContain('Impôts 2')
+
+  const sport = await s.createEvent(ana, { ...base, title: 'Sport', scope: 'personal', startDate: now, startTime: '07:00', recurrence: { freq: 'daily', interval: 1 } as never })
+  await s.checkEvent(ana, sport, now, true)
+  const done = async (d: string) => (await s.getDay(ana, d)).occurrences.find((o) => o.event.id === sport)!.done
+  expect(await done(now)).toBe(true)
+  expect(await done(addDays(now, 1))).toBe(false)
+  await expect(s.checkEvent(ben, sport, now, true)).rejects.toThrow('introuvable')
+  await expect(s.checkEvent(ana, sport, addDays(now, -1), true)).rejects.toThrow('ce jour-là')
+  await s.deleteEvent(ana, sport)
+})

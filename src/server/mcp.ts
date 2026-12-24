@@ -1,6 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/server'
 import { z } from 'zod'
 import { addDays, diffDays, isDate, nowIn } from '@/lib/dates'
+import { buildDay } from '@/lib/day'
 import { describe } from '@/lib/recurrence'
 import * as service from './service'
 import { notify } from './push'
@@ -12,6 +13,7 @@ const INSTRUCTIONS = `Maisonnée est l'agenda, les tâches et les rituels d'un f
 - Réponds dans la langue de la personne, brièvement.
 - scope "family" est vu par tout le foyer ; "personal" et "work" par elle seule. En cas de doute sur un sujet sensible, choisis "personal".
 - Quand tu crées un événement qui demande de la préparation, ajoute des steps : l'app les date à rebours et les resserre si le délai est court.
+- Pour organiser une journée : get_day donne l'agenda, les moments libres et les tâches à caser ; plan_day place les tâches à une heure. Au plus 3 priorités, des durées réalistes, des pauses et de la marge ; tout ne doit pas rentrer, propose de reporter le reste.
 - Pour un rituel (ex. un week-end par mois) : list_rituals, find_slots, propose 3 à 5 lieux réels adaptés aux enfants, à la saison, au budget et à la distance, enregistre-les avec save_ideas, puis plan_ritual quand la personne a choisi.
 - Pour décrire une routine : un create_event récurrent par activité, avec participants, horaires et préparatifs de la veille.
 - Un projet (travaux, déménagement, rentrée) regroupe des tâches : create_project avec ses étapes, puis create_tasks avec projectId.
@@ -111,6 +113,23 @@ export function buildServer(actor: Actor, grantId: string) {
       return { ok: true }
     })
 
+  tool('get_day', 'read', 'Voir une journée', 'Journée de la personne : agenda coché ou non, tâches placées à une heure, moments libres, tâches à caser.', z.object({ date }), async ({ date: day }) => {
+    const { occurrences, tasks } = await service.getDay(actor, day)
+    const now = nowIn(actor.timezone)
+    const { rows, allDay, toPlace } = buildDay(day, occurrences, tasks, now)
+    return {
+      date: day, now, allDay: allDay.map(occurrence), toPlace: toPlace.map(task), done: tasks.filter((t) => t.status === 'done').map((t) => t.title),
+      timeline: rows.flatMap((r): object[] => r.kind === 'now' ? [] : r.kind === 'free' ? [{ free: true, from: r.from, to: r.to }] : [{ from: r.from, to: r.to, ...(r.kind === 'event' ? { ...occurrence(r.item), done: r.item.done } : task(r.item)) }]),
+    }
+  })
+
+  tool('plan_day', 'write', 'Organiser une journée', 'Place des tâches existantes dans la journée, à une heure ou sans heure. 3 priorités au plus.',
+    z.object({ date, items: z.array(z.object({ taskId: z.string(), at: service.taskInput.shape.plannedAt, minutes: service.taskInput.shape.minutes, priority: z.boolean().optional() })).min(1).max(30) }),
+    async ({ date: day, items }) => {
+      for (const { taskId, at, ...rest } of items) await service.planTask(actor, taskId, { ...rest, plannedOn: day, plannedAt: at })
+      return { ok: true }
+    })
+
   tool('list_requests', 'read', 'Lire les demandes de l’app', 'Demandes que la personne a écrites dans Maisonnée et qui attendent une réponse, avec les derniers échanges.', z.object({}), async () => {
     const all = await listRequests(actor)
     const view = (r: (typeof all)[number]) => ({ requestId: r.id, text: r.text, at: new Date(r.createdAt).toISOString(), answer: r.answer ?? undefined })
@@ -183,7 +202,7 @@ const occurrence = ({ event: e, date: d, endDate }: Occurrence) => ({
   repeats: e.recurrence ? describe(e.recurrence, e.startDate) : undefined,
 })
 const task = (t: TaskRow) => ({
-  taskId: t.id, title: t.title, scope: t.scope, due: t.due, status: t.status, assigneeId: t.assigneeId, notes: t.notes || undefined,
+  taskId: t.id, title: t.title, scope: t.scope, due: t.due, status: t.status, plannedOn: t.plannedOn ?? undefined, plannedAt: t.plannedAt ?? undefined, minutes: t.minutes ?? undefined, priority: t.priority || undefined, assigneeId: t.assigneeId, notes: t.notes || undefined,
   eventId: t.eventId ?? undefined, event: t.eventTitle ?? undefined,
   projectId: t.projectId ?? undefined, project: t.projectTitle ?? undefined,
 })

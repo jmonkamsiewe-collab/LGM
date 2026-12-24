@@ -183,6 +183,11 @@ export const tasks = sqliteTable('tasks', {
   assigneeId: text('assignee_id').references(() => members.id),
   status: text('status', { enum: ['open', 'done', 'skipped'] }).notNull().default('open'),
   completedOn: text('completed_on'),
+  /** Jour et heure où l'on compte la faire ; `due` reste la date limite. */
+  plannedOn: text('planned_on'),
+  plannedAt: text('planned_at'),
+  minutes: integer('minutes'),
+  priority: integer('priority', { mode: 'boolean' }).notNull().default(false),
   eventId: text('event_id').references(() => events.id, { onDelete: 'cascade' }),
   prepStepId: text('prep_step_id').references(() => prepSteps.id, { onDelete: 'cascade' }),
   projectId: text('project_id').references(() => projects.id),
@@ -193,6 +198,12 @@ export const tasks = sqliteTable('tasks', {
   index('tasks_household').on(t.householdId, t.status, t.due),
   uniqueIndex('tasks_prep_once').on(t.prepStepId, t.occurrence),
 ])
+
+/** Rendez-vous ou moment de routine coché, pour une date donnée. */
+export const eventChecks = sqliteTable('event_checks', {
+  eventId: text('event_id').notNull().references(() => events.id, { onDelete: 'cascade' }),
+  day: text('day').notNull(),
+}, (t) => [primaryKey({ columns: [t.eventId, t.day] })])
 
 /** Ce que l'assistant doit savoir : goûts, contraintes, habitudes. */
 export const facts = sqliteTable('facts', {

@@ -10,7 +10,7 @@ type Input = {
   childIds: string[]
   /** Occurrences d'aujourd'hui et de demain. */
   occurrences: Occurrence[]
-  /** Tâches ouvertes, dues demain au plus tard. */
+  /** Tâches ouvertes. */
   tasks: TaskRow[]
   /** Rituels dont la période en cours n'a rien de prévu. */
   toPlan: string[]
@@ -36,7 +36,7 @@ export function dueNotices({ now, prefs, me, childIds, occurrences, tasks, toPla
 
   if (due(prefs.morningAt)) {
     const events = on(now.date)
-    const todo = mine.filter((t) => t.due! <= now.date)
+    const todo = mine.filter((t) => t.plannedOn === now.date || (t.due && t.due <= now.date && !(t.plannedOn && t.plannedOn > now.date)))
     if (events.length || todo.length || toPlan.length) {
       notices.push({
         key: `matin:${now.date}`, url: '/',
@@ -49,13 +49,19 @@ export function dueNotices({ now, prefs, me, childIds, occurrences, tasks, toPla
   if (due(prefs.eveningAt)) {
     const events = on(tomorrow)
     // Ce qui reste à préparer ce soir pour demain passe en premier.
-    const tonight = mine.filter((t) => t.due! <= now.date && t.eventId && t.eventDate === tomorrow)
+    const tonight = mine.filter((t) => t.due && t.due <= now.date && t.eventId && t.eventDate === tomorrow)
     if (events.length || tonight.length) {
       notices.push({ key: `soir:${now.date}`, url: '/', title: tonight.length ? 'À préparer ce soir' : 'Demain', body: list([...tonight.map((t) => `${t.title} (${t.eventTitle})`), ...events.map((o) => `Demain ${line(o)}`)], 6) })
     }
   }
 
   if (prefs.beforeMinutes > 0) {
+    for (const t of mine) {
+      if (t.plannedOn !== now.date || !t.plannedAt) continue
+      const left = minutes(t.plannedAt) - clock
+      if (left < 0 || left > Math.min(prefs.beforeMinutes, 5) + slack) continue
+      notices.push({ key: `tache:${t.id}:${now.date}:${t.plannedAt}`, url: '/', title: `${formatTime(t.plannedAt)} : ${t.title}`, body: t.minutes ? `${t.minutes} min prévues` : 'Prévu dans ta journée' })
+    }
     for (const o of occurrences) {
       const { event } = o
       if (!event.startTime) continue

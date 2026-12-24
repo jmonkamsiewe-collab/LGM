@@ -2,8 +2,8 @@
 
 import { useOptimistic, useState, useTransition } from 'react'
 import Link from 'next/link'
-import { relativeDay, capitalize } from '@/lib/dates'
-import { addTask, deleteTask, editTask, toggleTask } from '@/server/actions'
+import { addDays, relativeDay, capitalize, formatTime } from '@/lib/dates'
+import { addTask, deleteTask, editTask, planTask, savePlan, toggleTask } from '@/server/actions'
 import type { Member, TaskRow } from '@/server/service'
 import { ActionForm, Field, ScopeField } from './form'
 import { Icon } from './icons'
@@ -23,9 +23,9 @@ function Assignee({ people, value }: { people: People; value?: string | null }) 
   )
 }
 
-type Shown = { people: People; today: string; showEvent?: boolean; showDue?: boolean; showProject?: boolean }
+type Shown = { people: People; today: string; showEvent?: boolean; showDue?: boolean; showProject?: boolean; /** Jour affiché : propose d'y placer la tâche. */ day?: string }
 
-export function TaskItem({ task, people, today, showEvent = true, showDue = true, showProject = true }: { task: TaskRow } & Shown) {
+export function TaskItem({ task, people, today, showEvent = true, showDue = true, showProject = true, day }: { task: TaskRow } & Shown) {
   const [, start] = useTransition()
   const [done, setDone] = useOptimistic(task.status === 'done')
   const [editing, setEditing] = useState(false)
@@ -39,9 +39,11 @@ export function TaskItem({ task, people, today, showEvent = true, showDue = true
           onChange={(e) => { const next = e.target.checked; start(async () => { setDone(next); await toggleTask(task.id, next) }) }}
         />
         <button type="button" className="task-body" onClick={() => setEditing(!editing)} aria-expanded={editing}>
-          <span className="task-title">{task.title}</span>
+          <span className="task-title">{task.priority && task.plannedOn && <b className="star" aria-label="Priorité">★ </b>}{task.title}</span>
           <span className="task-meta">
-            {showDue && task.due && <span className={late ? 'late' : ''}>{capitalize(relativeDay(task.due, today))}</span>}
+            {showDue && task.due && task.due !== day && <span className={late ? 'late' : ''}>{capitalize(relativeDay(task.due, today))}</span>}
+            {!day && task.plannedOn && !done && <span>Prévu {relativeDay(task.plannedOn, today)}{task.plannedAt && ` à ${formatTime(task.plannedAt)}`}</span>}
+            {day && task.minutes && <span>{task.minutes} min</span>}
             {showEvent && task.eventTitle && <span>Pour {task.eventTitle}</span>}
             {showProject && task.projectTitle && <span>Projet {task.projectTitle}</span>}
           </span>
@@ -50,6 +52,7 @@ export function TaskItem({ task, people, today, showEvent = true, showDue = true
       </div>
       {editing && (
         <div className="task-edit">
+          {day && <Plan task={task} day={day} onDone={() => setEditing(false)} />}
           <ActionForm action={editTask} onDone={() => setEditing(false)}>
             <input type="hidden" name="id" value={task.id} />
             <Field label="Tâche"><input name="title" defaultValue={task.title} required /></Field>
@@ -69,12 +72,38 @@ export function TaskItem({ task, people, today, showEvent = true, showDue = true
   )
 }
 
+const DURATIONS = [[15, '15 min'], [30, '30 min'], [45, '45 min'], [60, '1 h'], [90, '1 h 30'], [120, '2 h'], [180, '3 h'], [240, '4 h']] as const
+
+function Plan({ task, day, onDone }: { task: TaskRow; day: string; onDone: () => void }) {
+  const here = task.plannedOn === day
+  return (
+    <>
+      <ActionForm action={savePlan} onDone={onDone}>
+        <input type="hidden" name="id" value={task.id} /><input type="hidden" name="plannedOn" value={day} />
+        <div className="grid2">
+          <Field label="Heure"><input type="time" name="plannedAt" defaultValue={here ? task.plannedAt ?? '' : ''} /></Field>
+          <Field label="Durée"><select name="minutes" defaultValue={task.minutes ?? 30}>
+            {task.minutes && !DURATIONS.some(([m]) => m === task.minutes) && <option value={task.minutes}>{task.minutes} min</option>}
+            {DURATIONS.map(([m, label]) => <option key={m} value={m}>{label}</option>)}</select></Field>
+        </div>
+        <label className="check"><input type="checkbox" name="priority" defaultChecked={here && task.priority} />Priorité du jour</label>
+        <div><button className="button primary">Placer dans la journée</button></div>
+      </ActionForm>
+      <div className="row">
+        <ActionForm action={() => planTask(task.id, { plannedOn: addDays(day, 1), plannedAt: null })}><button className="button">Reporter au lendemain</button></ActionForm>
+        {here && <ActionForm action={() => planTask(task.id, { plannedOn: null })}><button className="button">Retirer du jour</button></ActionForm>}
+      </div>
+      <hr />
+    </>
+  )
+}
+
 export function TaskList(props: { tasks: TaskRow[] } & Shown) {
   const { tasks, ...rest } = props
   return <ul className="tasks">{tasks.map((task) => <TaskItem key={task.id} task={task} {...rest} />)}</ul>
 }
 
-export function QuickTask({ people, due, project }: { people: People; due?: string; project?: { id: string; scope: string } }) {
+export function QuickTask({ people, due, day, project }: { people: People; due?: string; day?: string; project?: { id: string; scope: string } }) {
   const [more, setMore] = useState(false)
   return (
     <ActionForm action={addTask} reset className="quick">
@@ -84,7 +113,7 @@ export function QuickTask({ people, due, project }: { people: People; due?: stri
       </div>
       <div className="quick-more" hidden={!more}>
         {project ? <><input type="hidden" name="projectId" value={project.id} /><input type="hidden" name="scope" value={project.scope} /></> : <ScopeField />}
-        <input type="date" name="due" defaultValue={due} aria-label="Pour le" />
+        {day ? <><input type="hidden" name="plannedOn" value={day} /><input type="time" name="plannedAt" aria-label="Heure, facultative" /></> : <input type="date" name="due" defaultValue={due} aria-label="Pour le" />}
         {(!project || project.scope === 'family') && <Assignee people={people} />}
       </div>
     </ActionForm>

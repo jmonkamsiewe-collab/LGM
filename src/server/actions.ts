@@ -216,7 +216,7 @@ export async function addTask(form: FormData) {
   return run(async (actor) => {
     await service.createTask(actor, service.taskInput.parse({
       title: str(form, 'title'), scope: str(form, 'scope'), due: orNull(form, 'due'), assigneeId: orNull(form, 'assigneeId'),
-      projectId: orNull(form, 'projectId'),
+      projectId: orNull(form, 'projectId'), plannedOn: orNull(form, 'plannedOn'), plannedAt: orNull(form, 'plannedAt'),
     }))
   })
 }
@@ -236,6 +236,24 @@ export async function toggleTask(id: string, done: boolean) {
 
 export async function deleteTask(form: FormData) {
   return run((actor) => service.deleteTask(actor, str(form, 'id')))
+}
+
+/* Ma journée */
+
+const planInput = service.taskInput.pick({ plannedOn: true, plannedAt: true, minutes: true, priority: true })
+
+export async function planTask(id: string, plan: z.infer<typeof planInput>) {
+  return run((actor) => service.planTask(actor, String(id), planInput.parse(plan)))
+}
+
+export async function savePlan(form: FormData) {
+  return run((actor) => service.planTask(actor, str(form, 'id'), planInput.parse({
+    plannedOn: str(form, 'plannedOn'), plannedAt: orNull(form, 'plannedAt'), minutes: Number(str(form, 'minutes')) || null, priority: form.has('priority'),
+  })))
+}
+
+export async function checkEvent(id: string, day: string, done: boolean) {
+  return run((actor) => service.checkEvent(actor, String(id), String(day), Boolean(done)))
 }
 
 /* Projets */

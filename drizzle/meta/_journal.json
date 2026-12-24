@@ -29,6 +29,13 @@
       "when": 1798128285936,
       "tag": "0003_demandes",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1798132099326,
+      "tag": "0004_journee",
+      "breakpoints": true
     }
   ]
 }

@@ -58,3 +58,20 @@ suite('rituels et dates', () => {
     expect(formatTime('18:30')).toBe('18 h 30')
   })
 })
+
+test('ma journée : moments libres, chevauchements et heure actuelle', async () => {
+  const { buildDay } = await import('@/lib/day')
+  const day = '2027-01-12'
+  const ev = (id: string, startTime: string | null, endTime: string | null) => ({ date: day, endDate: day, done: false, event: { id, startTime, endTime } }) as never
+  const task = (id: string, plannedAt: string | null, minutes: number | null, status = 'open') => ({ id, plannedOn: day, plannedAt, minutes, status }) as never
+  const show = (time: string, date = day) => {
+    const { rows, allDay, toPlace } = buildDay(day, [ev('a', '09:00', '10:00'), ev('fete', null, null), ev('b', '19:00', null)], [task('t', '09:30', 60), task('x', null, null), task('y', null, null, 'done')], { date, time })
+    expect([allDay.length, toPlace.length]).toEqual([1, 1])
+    return rows.map((r) => (r.kind === 'now' ? `maintenant ${r.from}` : r.kind === 'free' ? `libre ${r.from}-${r.to}` : `${r.item && 'event' in r.item ? r.item.event.id : (r.item as { id: string }).id} ${r.from}-${r.to}${r.clash ? ' !' : ''}`))
+  }
+  const base = ['a 09:00-10:00', 't 09:30-10:30 !']
+  expect(show('12:00', '2027-01-11')).toEqual(['libre 08:00-09:00', ...base, 'libre 10:30-19:00', 'b 19:00-20:00', 'libre 20:00-21:00'])
+  expect(show('12:05')).toEqual([...base, 'maintenant 12:05', 'libre 12:15-19:00', 'b 19:00-20:00', 'libre 20:00-21:00'])
+  expect(show('22:00')).toEqual([...base, 'b 19:00-20:00', 'maintenant 22:00'])
+  expect(show('12:00', '2027-01-13')).toEqual([...base, 'b 19:00-20:00'])
+})

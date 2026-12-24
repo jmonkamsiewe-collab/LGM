@@ -1,50 +1,83 @@
+import type { Metadata } from 'next'
 import Link from 'next/link'
-import { AgendaList } from '@/components/agenda'
+import { EventCard, Timeline } from '@/components/day'
+import { AskAssistant } from '@/components/form'
 import { QuickTask, TaskList } from '@/components/tasks'
-import { addDays, capitalize, diffDays, format, nowIn, relativeDay } from '@/lib/dates'
+import { addDays, capitalize, diffDays, format, isDate, nowIn, range, relativeDay, startOfWeek } from '@/lib/dates'
+import { buildDay } from '@/lib/day'
 import { cadence } from '@/lib/rituals'
 import { pageContext } from '@/server/page'
-import { listOccurrences, listRituals, listTasks } from '@/server/service'
+import { getDay, listOccurrences, listRituals, listTasks } from '@/server/service'
 
-export default async function TodayPage() {
+export const metadata: Metadata = { title: 'Ma journée' }
+
+export default async function DayPage({ searchParams }: { searchParams: Promise<{ jour?: string; vue?: string }> }) {
+  const { jour, vue } = await searchParams
   const { actor, now, members } = await pageContext()
-  const [items, tasks, rituals] = await Promise.all([
-    listOccurrences(actor, now, addDays(now, 60)), listTasks(actor, { status: 'open' }), listRituals(actor, 2),
+  const day = jour && isDate(jour) ? jour : now
+  const everyone = vue === 'foyer'
+  const [{ occurrences, tasks }, ahead, open, rituals] = await Promise.all([
+    getDay(actor, day, everyone), listOccurrences(actor, now, addDays(now, 60)), listTasks(actor, { status: 'open' }), listRituals(actor, 2),
   ])
-  const todays = items.filter((o) => o.date <= now)
-  const due = tasks.filter((t) => t.due && t.due <= now)
-  const soon = items.filter((o) => o.date > now && o.date <= addDays(now, 7))
+  const { rows, allDay, toPlace } = buildDay(day, occurrences, tasks, nowIn(actor.timezone))
+  const total = occurrences.length + tasks.length
+  const done = occurrences.filter((o) => o.done).length + tasks.filter((t) => t.status === 'done').length
+  const priorities = tasks.filter((t) => t.priority && t.plannedOn === day)
+  const finished = tasks.filter((t) => t.status === 'done' && !(t.plannedOn === day && t.plannedAt) && !priorities.includes(t))
+  const href = (d: string, all = everyone) => {
+    const q = new URLSearchParams({ ...(d !== now && { jour: d }), ...(all && { vue: 'foyer' }) }).toString()
+    return q ? `/?${q}` : '/'
+  }
   const toPlan = rituals.flatMap((r) => {
     const p = r.periods.findIndex((x) => x.missing)
     return p < 0 ? [] : [{ ritual: r, index: p, period: r.periods[p] }]
   })
   // Les événements ponctuels qui ont des préparatifs en cours.
-  const preparing = items
+  const preparing = ahead
     .filter((o) => !o.event.recurrence && o.date > now)
-    .map((o) => ({ o, open: tasks.filter((t) => t.eventId === o.event.id) }))
+    .map((o) => ({ o, open: open.filter((t) => t.eventId === o.event.id) }))
     .filter((x) => x.open.length).slice(0, 4)
-  const hour = Number(nowIn(actor.timezone).time.slice(0, 2))
+  const monday = startOfWeek(day)
 
   return (
     <>
       <header className="page-head">
-        <div><h1>{capitalize(format(now, 'long'))}</h1><p className="muted">{hour >= 18 || hour < 4 ? 'Bonsoir' : 'Bonjour'} {actor.name}</p></div>
-        <Link className="button primary" href={`/evenements/nouveau?date=${now}`}>Nouvel événement</Link>
+        <div><h1>{capitalize(format(day, 'long'))}</h1><p className="muted">{day === now ? `Bonjour ${actor.name}` : capitalize(relativeDay(day, now))}</p></div>
+        <Link className="button" href={`/evenements/nouveau?date=${day}`}>Nouvel événement</Link>
       </header>
+      <nav className="week-strip" aria-label="Choisir un jour">
+        <Link className="step" href={href(addDays(day, -7))} aria-label="Semaine précédente">‹</Link>
+        {range(monday, addDays(monday, 6)).map((d) => (
+          <Link key={d} href={href(d)} aria-current={d === day ? 'date' : undefined} data-today={d === now || undefined}><small>{format(d, 'weekday')}</small>{Number(d.slice(8))}</Link>
+        ))}
+        <Link className="step" href={href(addDays(day, 7))} aria-label="Semaine suivante">›</Link>
+      </nav>
+      <div className="filters"><div className="tabs">
+        <Link href={href(day, false)} aria-current={!everyone || undefined}>Moi</Link><Link href={href(day, true)} aria-current={everyone || undefined}>Tout le foyer</Link>
+        {day !== now && <Link href={href(now)}>Revenir à aujourd’hui</Link>}
+      </div></div>
+      {total > 0 && <div className="progress"><div className="bar"><i style={{ width: `${(100 * done) / total}%` }} /></div><small>{done} sur {total} fait</small></div>}
       <div className="columns">
         <div>
+          {priorities.length > 0 && <section><h2>Priorités du jour</h2><TaskList tasks={priorities} people={members} today={now} day={day} /></section>}
           <section>
-            <h2>Au programme</h2>
-            {todays.length ? <AgendaList items={todays} people={members} /> : <p className="muted">Rien de prévu aujourd’hui.</p>}
-          </section>
-          <section>
-            <h2>À faire <span className="count">{due.length}</span></h2>
-            <QuickTask people={members} due={now} />
-            {due.length ? <TaskList tasks={due} people={members} today={now} /> : <p className="muted">Tout est à jour. <Link href="/taches">Voir la suite</Link></p>}
+            <h2>Au fil de la journée</h2>
+            {allDay.length > 0 && <div className="day">{allDay.map((o) => <EventCard key={o.event.id} item={o} people={members} day={day} today={now} />)}</div>}
+            <Timeline rows={rows} people={members} day={day} today={now} toPlace={toPlace} />
           </section>
         </div>
         <div>
-          {toPlan.length > 0 && (
+          <section>
+            <h2>À caser <span className="count">{toPlace.length}</span></h2>
+            <QuickTask key={day} people={members} day={day} />
+            {toPlace.length > 0 && !priorities.length && <p className="muted">Touche une tâche pour lui donner une heure ou en faire une priorité (3 au plus).</p>}
+            {toPlace.length > 0 ? <TaskList tasks={toPlace} people={members} today={now} day={day} /> : <p className="muted">Tout a trouvé sa place.</p>}
+          </section>
+          {day >= now && <AskAssistant label="Organiser cette journée avec mon assistant"
+            prompt={`Organise ma journée du ${format(day, 'long')} (date ${day}) : regarde-la avec get_day, choisis au plus 3 priorités et place mes tâches dans les moments libres avec plan_day. Laisse des pauses et de la marge. Résume ensuite le plan en quelques lignes, avec ce que tu me conseilles de reporter.`} />}
+          {finished.length > 0 && <details className="panel"><summary>Terminées <span className="count">{finished.length}</span></summary><TaskList tasks={finished} people={members} today={now} /></details>}
+          {day === now && <p><Link href={href(addDays(now, 1))}>Préparer demain</Link></p>}
+          {day === now && toPlan.length > 0 && (
             <section>
               <h2>À planifier</h2>
               <ul className="plain">
@@ -56,25 +89,19 @@ export default async function TodayPage() {
               </ul>
             </section>
           )}
-          {preparing.length > 0 && (
+          {day === now && preparing.length > 0 && (
             <section>
               <h2>En préparation</h2>
               <ul className="plain">
-                {preparing.map(({ o, open }) => (
+                {preparing.map(({ o, open: left }) => (
                   <li key={o.event.id}><Link className="countdown" href={`/evenements/${o.event.id}`}>
                     <b>J-{diffDays(now, o.date)}</b>
-                    <span><strong>{o.event.title}</strong><small>{open.length} {open.length > 1 ? 'étapes restantes' : 'étape restante'}{open[0].due ? `, prochaine ${relativeDay(open[0].due, now)}` : ''}</small></span>
+                    <span><strong>{o.event.title}</strong><small>{left.length} {left.length > 1 ? 'étapes restantes' : 'étape restante'}{left[0].due ? `, prochaine ${relativeDay(left[0].due, now)}` : ''}</small></span>
                   </Link></li>
                 ))}
               </ul>
             </section>
           )}
-          <section>
-            <h2>Les 7 prochains jours</h2>
-            {soon.length ? [...new Set(soon.map((o) => o.date))].map((d) => (
-              <div key={d} className="day-group"><h3>{capitalize(relativeDay(d, now))}</h3><AgendaList items={soon.filter((o) => o.date === d)} people={members} /></div>
-            )) : <p className="muted">Semaine libre pour l’instant.</p>}
-          </section>
         </div>
       </div>
     </>

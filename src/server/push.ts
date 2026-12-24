@@ -97,7 +97,7 @@ async function remind(userId: string, at: Date, send?: Send) {
   const now = nowIn(actor.timezone, at)
   const tomorrow = addDays(now.date, 1)
   const [prefs, { members }, occurrences, tasks, rituals] = await Promise.all([
-    getPrefs(actor), getHousehold(actor), listOccurrences(actor, now.date, tomorrow), listTasks(actor, { status: 'open', to: tomorrow }), listRituals(actor, 1),
+    getPrefs(actor), getHousehold(actor), listOccurrences(actor, now.date, tomorrow), listTasks(actor, { status: 'open' }), listRituals(actor, 1),
   ])
   const monday = new Date(`${now.date}T00:00:00Z`).getUTCDay() === 1
   const notices = dueNotices({
