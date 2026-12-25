@@ -1,6 +1,6 @@
 import { and, asc, desc, eq, getTableColumns, gte, inArray, isNotNull, isNull, lt, lte, max, ne, or, type SQL } from 'drizzle-orm'
 import { z } from 'zod'
-import { db, eventChecks, events, facts, households, items, MEAL_SLOTS, meals, members, prepSteps, PROJECT_STATUS, projects, proposals, requests, rituals, SCOPES, suggestions, tasks, templates, WISH_KINDS, wishes, users, type Scope } from '@/db'
+import { calendars, db, eventChecks, events, facts, households, items, MEAL_SLOTS, meals, members, prepSteps, PROJECT_STATUS, projects, proposals, requests, rituals, SCOPES, suggestions, tasks, templates, WISH_KINDS, wishes, users, type Scope } from '@/db'
 import { addDays, capitalize, diffDays, format, isDate, nowIn, startOfWeek } from '@/lib/dates'
 import { parseItems } from '@/lib/checklist'
 import { DEFAULT_RHYTHM, reviewPlan, toMinutes, type Rhythm } from '@/lib/planning'
@@ -208,9 +208,14 @@ export async function createEvent(actor: Actor, input: EventInput, options: { ri
   return id
 }
 
+const ruleKey = (r: Event['recurrence']) => (r ? [r.freq, r.interval, [...(r.byWeekday ?? [])].sort(), r.until ?? ''].join('|') : '')
+const sameAsGoogle = (a: Event, b: ReturnType<typeof normalize>) => ruleKey(a.recurrence) === ruleKey(b.recurrence)
+  && (['title', 'startDate', 'startTime', 'endDate', 'endTime', 'location'] as const).every((k) => a[k] === b[k])
+
 export async function updateEvent(actor: Actor, id: string, input: EventInput) {
   const before = await getEvent(actor, id)
   const next = normalize(input)
+  if (before.feedId && !sameAsGoogle(before, next)) throw new UserError('Cet événement vient de Google Agenda : change son titre, sa date ou son lieu là-bas. Ici, tu peux changer l’espace, les participants et les notes.')
   if (next.scope !== 'family' && before.ownerId !== actor.memberId) {
     throw new UserError('Seule la personne qui a créé l’événement peut le rendre privé.')
   }
@@ -256,7 +261,7 @@ export async function pauseRoutines(actor: Actor, ids: string[], from: string, t
 /** Rétablit toutes les dates annulées à venir. */
 export async function resumeRoutine(actor: Actor, id: string) {
   const event = await getEvent(actor, id)
-  await db.update(events).set({ exdates: event.exdates.filter((d) => d < today(actor)) }).where(eq(events.id, id))
+  await db.update(events).set({ exdates: event.exdates.filter((d) => d < today(actor) || event.feedExdates.includes(d)) }).where(eq(events.id, id))
   await syncPrep(actor)
 }
 
@@ -269,7 +274,12 @@ export async function listRoutines(actor: Actor) {
 }
 
 export async function deleteEvent(actor: Actor, id: string) {
-  await getEvent(actor, id)
+  const event = await getEvent(actor, id)
+  if (event.feedId && event.feedKey) {
+    // Toujours présent dans Google : on retient de ne pas le ramener.
+    const [calendar] = await db.select().from(calendars).where(eq(calendars.id, event.feedId))
+    if (calendar) await db.update(calendars).set({ hidden: [...new Set([...calendar.hidden, event.feedKey])] }).where(eq(calendars.id, calendar.id))
+  }
   await db.batch([
     db.delete(tasks).where(eq(tasks.eventId, id)),
     db.delete(prepSteps).where(eq(prepSteps.eventId, id)),

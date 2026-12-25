@@ -266,3 +266,4 @@ form.stack + .panel { margin-top: 1.5rem; } .ask + section { margin-top: 1rem; }
 .checklist input[type=checkbox] { width: 1.3rem; height: 1.3rem; flex: none; accent-color: var(--s); } .checklist form { margin-top: .6rem; }
 .checklist .bare { display: flex; gap: .5rem; } .checklist .bare input { flex: 1; min-width: 0; }
 .shelf { border: 0; margin: 0 0 .9rem; padding: 0; display: grid; } .shelf legend { font-weight: 650; padding: 0; } .shelf .check { min-height: 2.5rem; border-bottom: 1px solid var(--line); }
+.steps { margin: .6rem 0 1.2rem; } .feed .panel { margin-top: 1rem; }

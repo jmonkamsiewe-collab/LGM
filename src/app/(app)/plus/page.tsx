@@ -9,6 +9,7 @@ const PAGES = [
   ['/wishlist', 'Wishlist', 'wish', 'Achats, cadeaux, lieux et activités'],
   ['/rythme', 'Mon rythme', 'today', 'Heures de forme, travail, pauses et marge'],
   ['/rituels', 'Rituels', 'ritual', 'Le week-end du mois et les autres rendez-vous réguliers'],
+  ['/agendas', 'Google Agenda', 'calendar', 'Synchroniser tes rendez-vous automatiquement'],
   ['/famille', 'Foyer', 'family', 'Membres, rappels et invitations'],
 ] as const
 

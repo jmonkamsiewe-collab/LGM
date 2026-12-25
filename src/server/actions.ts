@@ -9,6 +9,7 @@ import { addDays, isTimezone, range } from '@/lib/dates'
 import { firstDay } from '@/lib/routine'
 import * as auth from './auth'
 import { parseItems } from '@/lib/checklist'
+import * as calendars from './calendars'
 import * as context from './context'
 import * as oauth from './oauth'
 import * as proactive from './proactive'
@@ -110,6 +111,45 @@ export async function deleteEvent(form: FormData) {
     revalidatePath('/', 'layout')
     redirect('/calendrier')
   })
+}
+
+/** Événement venu de Google : seuls l'espace, les participants et les notes se changent ici. */
+export async function saveLinkedEvent(form: FormData) {
+  return run(async (actor) => {
+    const id = str(form, 'id')
+    const event = await service.getEvent(actor, id)
+    await service.updateEvent(actor, id, { ...event, ...service.eventInput.pick({ scope: true, notes: true, memberIds: true }).parse({ scope: str(form, 'scope'), notes: str(form, 'notes'), memberIds: form.getAll('memberIds').map(String) }) })
+    revalidatePath('/', 'layout')
+    redirect(`/evenements/${id}`)
+  })
+}
+
+/* Google Agenda */
+
+const scopeFrom = (form: FormData) => service.eventInput.shape.scope.parse(str(form, 'scope'))
+
+export async function addCalendar(form: FormData) {
+  return run(async (actor) => { await calendars.addCalendar(actor, { url: str(form, 'url'), scope: scopeFrom(form) }) })
+}
+
+export async function refreshCalendar(form: FormData) {
+  return run(async (actor) => { await calendars.refreshCalendar(actor, str(form, 'id')) })
+}
+
+export async function setCalendarScope(form: FormData) {
+  return run((actor) => calendars.setCalendarScope(actor, str(form, 'id'), scopeFrom(form)))
+}
+
+export async function unhideCalendar(form: FormData) {
+  return run(async (actor) => { await calendars.unhide(actor, str(form, 'id')) })
+}
+
+export async function removeCalendar(form: FormData) {
+  return run((actor) => calendars.removeCalendar(actor, str(form, 'id'), !form.has('erase')))
+}
+
+export async function removeDuplicates(form: FormData) {
+  return run((actor) => calendars.removeDuplicates(actor, form.getAll('event').map(String)))
 }
 
 export async function skipOccurrence(form: FormData) {

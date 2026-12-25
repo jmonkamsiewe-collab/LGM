@@ -3,7 +3,7 @@
 import { useState } from 'react'
 import { weekday } from '@/lib/dates'
 import { offsetLabel } from '@/lib/prep'
-import { addSteps, saveEvent } from '@/server/actions'
+import { addSteps, saveEvent, saveLinkedEvent } from '@/server/actions'
 import type { Event, Member, TemplateOption } from '@/server/service'
 import { ActionForm, Field, ScopeField } from './form'
 
@@ -76,6 +76,19 @@ export function EventForm({ event, people, date, me }: { event?: Event; people: 
       <Field label="Lieu"><input name="location" defaultValue={event?.location} maxLength={300} /></Field>
       <Field label="Notes"><textarea name="notes" rows={3} defaultValue={event?.notes} /></Field>
       <button className="button primary">{event ? 'Enregistrer' : 'Ajouter à l’agenda'}</button>
+    </ActionForm>
+  )
+}
+
+/** Événement synchronisé : la date, le titre et le lieu se changent dans Google. */
+export function LinkedEventForm({ event, people }: { event: Event; people: Member[] }) {
+  return (
+    <ActionForm action={saveLinkedEvent} className="stack">
+      <input type="hidden" name="id" value={event.id} />
+      <div className="field"><span>Visible par</span><ScopeField value={event.scope} /></div>
+      <div className="field"><span>Avec</span><PeopleField people={people} value={event.memberIds} /></div>
+      <Field label="Notes"><textarea name="notes" rows={3} defaultValue={event.notes} /></Field>
+      <button className="button primary">Enregistrer</button>
     </ActionForm>
   )
 }

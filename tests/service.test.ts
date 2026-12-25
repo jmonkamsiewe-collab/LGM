@@ -63,6 +63,8 @@ test('routine : une tâche par date, seulement à l’approche', async () => {
   expect((await s.listTasks(ana, { eventId: id })).map((t) => t.due)).toEqual([now, addDays(now, 7), addDays(now, 14)])
   await s.skipOccurrence(ana, id, addDays(now, 8))
   expect((await s.listTasks(ana, { eventId: id })).map((t) => t.due)).toEqual([now, addDays(now, 14)])
+  // Selon le jour, cette routine occuperait les week-ends du test suivant.
+  await s.deleteEvent(ana, id)
 })
 
 test('rituel : conflits anonymisés, puis période couverte', async () => {

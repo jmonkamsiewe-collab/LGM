@@ -7,6 +7,7 @@ import { diffDays, format, formatSpan, formatTime } from '@/lib/dates'
 import { guessTemplate, offsetLabel } from '@/lib/prep'
 import { describe } from '@/lib/recurrence'
 import { addStep, deleteEvent, launchEvent, removeStep, resumeRoutine, saveTemplate, skipOccurrence } from '@/server/actions'
+import { calendarName } from '@/server/calendars'
 import { orNotFound, pageContext } from '@/server/page'
 import { childAges, eventProject, getEvent, listSteps, listTasks, templateOptions, type TaskRow } from '@/server/service'
 
@@ -40,7 +41,7 @@ export default async function EventPage({ params, searchParams }: { params: Prom
   const { actor, now, members } = await pageContext()
   const event = await orNotFound(getEvent(actor, id))
   const tasks = await listTasks(actor, { eventId: id })
-  const [steps, project] = await Promise.all([listSteps(actor, id), eventProject(actor, id)])
+  const [steps, project, origin] = await Promise.all([listSteps(actor, id), eventProject(actor, id), calendarName(actor, event)])
   const people = members.filter((m) => event.memberIds.includes(m.id))
   const left = diffDays(now, event.startDate)
   const ages = childAges(people, now)
@@ -57,6 +58,7 @@ export default async function EventPage({ params, searchParams }: { params: Prom
         <p>{event.recurrence ? describe(event.recurrence, event.startDate) : formatSpan(event.startDate, event.endDate)}
           {event.startTime && `, ${formatTime(event.startTime)}${event.endTime ? ` à ${formatTime(event.endTime)}` : ''}`}</p>
         {event.location && <p>{event.location}</p>}
+        {origin !== null && <p className="muted">Synchronisé depuis Google Agenda{origin && ` (${origin})`}</p>}
         <p className="who">{people.map((p) => <Avatar key={p.id} person={p} />)}</p>
         {event.notes && <p className="notes">{event.notes}</p>}
         {event.recurrence && cancelled.length > 0 && (
@@ -75,7 +77,7 @@ export default async function EventPage({ params, searchParams }: { params: Prom
               <button className="button">Annuler le {format(date, 'day')}</button>
             </ActionForm>
           )}
-          <ActionForm action={deleteEvent} confirm={event.recurrence ? 'Supprimer toute la série et ses préparatifs ?' : 'Supprimer cet événement et ses préparatifs ?'}>
+          <ActionForm action={deleteEvent} confirm={event.feedId ? 'Retirer cet événement de Maisonnée, avec ses préparatifs ? Il restera dans Google Agenda.' : event.recurrence ? 'Supprimer toute la série et ses préparatifs ?' : 'Supprimer cet événement et ses préparatifs ?'}>
             <input type="hidden" name="id" value={id} /><button className="button danger">Supprimer</button>
           </ActionForm>
         </div>

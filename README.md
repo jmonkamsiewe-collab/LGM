@@ -15,6 +15,7 @@ L’organisateur du foyer : agenda, tâches, préparatifs et rituels, partagés 
 - **J'ai besoin de toi** : l'app demande ce qui manque pour avancer ; l'assistant relance au plus une fois par jour (`src/server/proactive.ts`).
 - **Repas** : la semaine, puis un projet « Courses » dont l'assistant propose la liste.
 - **Étapes proposées** : dans un projet, l'assistant propose et la personne valide.
+- **Google Agenda** : chaque adulte colle l'adresse secrète iCal de ses agendas ; lecture seule, relue toutes les heures par `/api/rappels` (`src/server/calendars.ts`, `src/lib/ical.ts`).
 - **Mon contexte** : ville, position (si partagée, arrondie à 1 km), âges, rythme et choses à savoir sont joints à chaque demande (`src/server/context.ts`).
 - **Projets** : un objectif, ses étapes et son avancement. Les étapes sont des tâches ordinaires.
 - **Wishlist** : achats, cadeaux, lieux et activités. « Je m’en occupe » reste caché à la personne concernée.

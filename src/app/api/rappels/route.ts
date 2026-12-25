@@ -1,3 +1,4 @@
+import { syncCalendars } from '@/server/calendars'
 import { deliverRequests } from '@/server/requests'
 import { sendCheckups } from '@/server/proactive'
 import { sendDueReminders } from '@/server/push'
@@ -10,5 +11,7 @@ export async function GET(request: Request) {
   if (!secret || request.headers.get('authorization') !== `Bearer ${secret}`) return new Response('Unauthorized', { status: 401 })
   const checkups = await sendCheckups().catch((error) => { console.error('points automatiques', error); return 0 })
   const [sent, delivered] = await Promise.all([sendDueReminders(), deliverRequests()])
-  return Response.json({ sent, delivered, checkups })
+  // En dernier : une lenteur de Google ne doit pas retarder un rappel.
+  const calendars = await syncCalendars().catch((error) => { console.error('agendas', error); return 0 })
+  return Response.json({ sent, delivered, checkups, calendars })
 }

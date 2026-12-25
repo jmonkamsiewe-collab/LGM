@@ -1,5 +1,5 @@
 import type { Metadata } from 'next'
-import { EventForm } from '@/components/event-form'
+import { EventForm, LinkedEventForm } from '@/components/event-form'
 import { orNotFound, pageContext } from '@/server/page'
 import { getEvent } from '@/server/service'
 
@@ -13,7 +13,8 @@ export default async function EditEventPage({ params }: { params: Promise<{ id: 
     <div className="narrow">
       <header className="page-head"><h1>Modifier</h1></header>
       {event.recurrence && <p className="muted">Les changements s’appliquent à toute la série.</p>}
-      <EventForm event={event} people={members} date={now} me={actor.memberId} />
+      {event.feedId ? <><p className="muted">« {event.title} » vient de Google Agenda : change son titre, sa date ou son lieu là-bas.</p><LinkedEventForm event={event} people={members} /></>
+        : <EventForm event={event} people={members} date={now} me={actor.memberId} />}
     </div>
   )
 }

@@ -1,4 +1,5 @@
 import type { Metadata } from 'next'
+import { since } from '@/lib/dates'
 import { headers } from 'next/headers'
 import Link from 'next/link'
 import { ActionForm, AskAssistant, Copyable, ScopeField } from '@/components/form'
@@ -16,16 +17,10 @@ import { listFacts } from '@/server/service'
 export const metadata: Metadata = { title: 'Assistant' }
 
 const WATCH = 'Abonne-toi à l’événement request.created de Maisonnée (MCP Events), pour être prévenu dès que j’écris. Ne crée pas de vérification programmée, par exemple toutes les heures : si tu ne peux pas t’abonner à cet événement, dis-le-moi. À chaque nouvelle demande, lis-la avec list_requests, traite-la avec les outils de Maisonnée, puis réponds avec answer_request. Je t’autorise à le faire sans me redemander, sauf pour supprimer. Commence par les demandes déjà en attente.'
-const since = (at: number) => {
-  const minutes = Math.round((Date.now() - at) / 60_000)
-  return minutes < 2 ? 'à l’instant' : minutes < 60 ? `il y a ${minutes} min` : minutes < 1440 ? `il y a ${Math.round(minutes / 60)} h` : 'il y a plus d’un jour'
-}
-
 const ASKS = [
   ['Faire le point du matin', 'Fais-moi le point de la journée : ce qui est prévu, ce que je dois faire en priorité, et ce qu’il faut anticiper cette semaine.'],
   ['Préparer ma semaine', 'Prépare ma semaine : repère les journées trop chargées, les conflits et les tâches sans date, puis propose-moi un plan. Applique-le quand je l’ai validé.'],
   ['Raconter ma routine', 'Pose-moi des questions, quelques-unes à la fois, sur ma routine et celle de la famille (école, travail, sport, repas, contraintes), puis crée les événements récurrents et mémorise l’essentiel.'],
-  ['Importer Google Agenda', 'Regarde mon Google Agenda sur les 60 prochains jours, compare avec Maisonnée et propose-moi les événements à y ajouter. Mets le professionnel en « work ». N’ajoute rien avant ma validation.'],
 ]
 
 export default async function AssistantPage() {

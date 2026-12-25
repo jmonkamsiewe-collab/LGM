@@ -122,6 +122,22 @@ export const suggestions = sqliteTable('suggestions', {
   createdAt: createdAt(),
 }, (t) => [index('suggestions_ritual').on(t.ritualId)])
 
+/** Agenda Google relié par une personne ; son adresse est secrète et ne quitte pas le serveur. */
+export const calendars = sqliteTable('calendars', {
+  id: id(),
+  userId: text('user_id').notNull().references(() => users.id),
+  name: text('name').notNull(),
+  url: text('url').notNull(),
+  /** Espace donné aux nouveaux événements. */
+  scope: text('scope', { enum: SCOPES }).notNull(),
+  /** Événements retirés dans l'app, à ne pas ramener. */
+  hidden: text('hidden', { mode: 'json' }).$type<string[]>().notNull().default([]),
+  triedAt: integer('tried_at').notNull().default(0),
+  syncedAt: integer('synced_at'),
+  error: text('error').notNull().default(''),
+  createdAt: createdAt(),
+}, (t) => [index('calendars_user').on(t.userId)])
+
 export const events = sqliteTable('events', {
   id: id(),
   householdId: text('household_id').notNull().references(() => households.id),
@@ -139,8 +155,12 @@ export const events = sqliteTable('events', {
   recurrence: text('recurrence', { mode: 'json' }).$type<Recurrence>(),
   exdates: text('exdates', { mode: 'json' }).$type<string[]>().notNull().default([]),
   ritualId: text('ritual_id').references(() => rituals.id, { onDelete: 'set null' }),
+  /** Agenda d'origine et identifiant dans cet agenda ; nul = saisi dans l'app. */
+  feedId: text('feed_id').references(() => calendars.id, { onDelete: 'set null' }),
+  feedKey: text('feed_key'),
+  feedExdates: text('feed_exdates', { mode: 'json' }).$type<string[]>().notNull().default([]),
   createdAt: createdAt(),
-}, (t) => [index('events_household').on(t.householdId, t.startDate)])
+}, (t) => [index('events_household').on(t.householdId, t.startDate), uniqueIndex('events_feed').on(t.feedId, t.feedKey)])
 
 /** Étape de préparation d'un événement : devient une tâche datée (une par occurrence). */
 export const prepSteps = sqliteTable('prep_steps', {

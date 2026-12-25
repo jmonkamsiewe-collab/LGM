@@ -72,3 +72,9 @@ export function relativeDay(date: string, today: string) {
 
 export const formatSpan = (start: string, end: string) =>
   start === end ? capitalize(format(start, 'long')) : `${capitalize(format(start, 'short'))} – ${format(end, 'short')}`
+
+/** Ancienneté d'un instant, en clair. */
+export const since = (at: number) => {
+  const minutes = Math.round((Date.now() - at) / 60_000)
+  return minutes < 2 ? 'à l’instant' : minutes < 60 ? `il y a ${minutes} min` : minutes < 1440 ? `il y a ${Math.round(minutes / 60)} h` : 'il y a plus d’un jour'
+}
